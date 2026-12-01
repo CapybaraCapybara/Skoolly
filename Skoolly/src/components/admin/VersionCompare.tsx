@@ -3,7 +3,7 @@ import { getVersionCompare } from "@/api/adminApi";
 import type { VersionCompare as Compare, VersionDetail } from "@/types/admin";
 import { baht } from "@/lib/format";
 
-const SAFETY_LABELS: Record<string, string> = {
+export const SAFETY_LABELS: Record<string, string> = {
   security_guards: "รปภ. และระบบรักษาความปลอดภัย",
   cctv_monitoring: "กล้องวงจรปิด",
   nurse_medical_clinic: "ห้องพยาบาล / แพทย์ประจำ",
@@ -12,7 +12,7 @@ const SAFETY_LABELS: Record<string, string> = {
   visitor_access_control: "ระบบคัดกรองผู้มาติดต่อ",
 };
 
-const FREQUENCY_LABELS: Record<string, string> = {
+export const FREQUENCY_LABELS: Record<string, string> = {
   once: "ครั้งเดียว",
   per_year: "ต่อปี",
   per_semester: "ต่อภาค",

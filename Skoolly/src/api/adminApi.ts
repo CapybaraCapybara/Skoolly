@@ -7,8 +7,7 @@ import type {
   ScrapeLogRecord,
   CurriculumReviewResponse,
   SchoolVersion,
-  VersionCompare,
-} from "@/types/admin";
+  VersionCompare, PublishedDetail } from "@/types/admin";
 
 const API_BASE = ""; // Relative path to support Vite proxy and server middlewares
 
@@ -90,6 +89,10 @@ export async function getSchoolVersions(
 }
 
 /** A version next to the one published now: what restoring it would change */
+export async function getPublishedDetail(schoolCode: string): Promise<PublishedDetail> {
+  return request(`/api/school/${schoolCode}/published`, "อ่านข้อมูลที่เผยแพร่อยู่ไม่สำเร็จ", { cache: "no-store" });
+}
+
 export async function getVersionCompare(schoolCode: string, versionId: string): Promise<VersionCompare> {
   return request(`/api/school/${schoolCode}/versions/${versionId}/compare`, "อ่านข้อมูลฉบับนี้ไม่สำเร็จ", { cache: "no-store" });
 }

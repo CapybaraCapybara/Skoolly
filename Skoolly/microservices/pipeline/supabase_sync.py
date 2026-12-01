@@ -1751,6 +1751,60 @@ def fetch_school_versions(school_code: str, dsn: str | None = None) -> dict[str,
             "versions": [{k: v for k, v in r.items() if k != "current_version_id"} for r in rows]}
 
 
+def _version_detail(cur, vid, number, snapshot, has_web, school) -> dict[str, Any]:
+    """Everything one version holds for the admin: fees (in the order the school's page lists them),
+    extra fees, safety, facilities, and `school` (link, pin, curriculums)."""
+    snap = _snapshot(snapshot)
+    fees = cur.execute("""
+        SELECT f.grade_label, f.annual_thb::float8 AS annual_thb, f.semester_thb::float8 AS semester_thb, f.notes
+        FROM school_data.version_fees f
+        JOIN school_data.school_versions v ON v.version_id = f.version_id
+        WHERE f.version_id = %s
+        ORDER BY (SELECT min(e.i)
+                  FROM jsonb_array_elements(CASE WHEN jsonb_typeof(v.data_snapshot->'tuition_by_grade') = 'array'
+                                                 THEN v.data_snapshot->'tuition_by_grade' ELSE '[]' END)
+                       WITH ORDINALITY e(item, i)
+                  WHERE e.item->>'grade_level' = f.grade_label) NULLS LAST, f.grade_label
+    """, (vid,)).fetchall() if vid else []
+    facilities = snap.get("facilities") if has_web else None
+    return {
+        "version_number": number,
+        "has_web_data": bool(has_web),
+        "fees": fees,
+        "extra_fees": _version_extra_fees(cur, [vid]).get(str(vid), []) if vid else [],
+        "safety": _version_safety(cur, [vid]).get(str(vid)) if vid else None,
+        "facilities": [f for f in facilities if isinstance(f, str) and f.strip()] if isinstance(facilities, list) else [],
+        "school": school,
+    }
+
+
+def fetch_published_detail(school_code: str, dsn: str | None = None) -> dict[str, Any] | None:
+    """What the site shows now for one school, from its published version: fees, extra fees, safety and
+    facilities, plus the page they were scraped from and when an admin approved them. None if no such school."""
+    with db_connect(dsn, row_factory=dict_row) as conn:
+        with conn.cursor() as cur:
+            row = cur.execute(f"""
+                SELECT v.version_id, v.version_number, v.data_snapshot, {HAS_WEB_DATA} AS has_web_data,
+                       school_data.school_fields(s) AS live,
+                       -- carried forward from an earlier version (web_origin): that version's page and approval
+                       COALESCE(o.scraped_page_url, v.scraped_page_url) AS page_url,
+                       CASE WHEN v.data_snapshot ? 'web_origin' THEN (v.data_snapshot->'web_origin'->>'approved_at')::timestamptz
+                            WHEN v.source_type = 'scraper' THEN v.reviewed_at END AS web_approved_at
+                FROM school_data.schools s
+                LEFT JOIN school_data.school_versions v ON v.version_id = s.current_published_version_id
+                LEFT JOIN school_data.school_versions o
+                  ON o.version_id = NULLIF(v.data_snapshot->'web_origin'->>'version_id', '')::uuid
+                WHERE s.opec_school_code = %s
+            """, (school_code,)).fetchone()
+            if not row:
+                return None
+            out = _version_detail(cur, row["version_id"], row["version_number"], row["data_snapshot"],
+                                  row["has_web_data"], row["live"])
+    out["page_url"] = row["page_url"] if row["has_web_data"] else None
+    out["web_approved_at"] = row["web_approved_at"].isoformat() if row["web_approved_at"] else None
+    return out
+
+
 def fetch_version_compare(school_code: str, version_id: str, dsn: str | None = None) -> dict[str, Any] | None:
     """One version of a school next to the one published now, for the admin to see what restoring it would
     change: fees (in the order the school's page lists them), extra fees, safety, facilities, and the link,
@@ -1770,34 +1824,10 @@ def fetch_version_compare(school_code: str, version_id: str, dsn: str | None = N
             if not row:
                 return None
 
-            def detail(vid, number, snapshot, has_web, school):
-                snap = _snapshot(snapshot)
-                fees = cur.execute("""
-                    SELECT f.grade_label, f.annual_thb::float8 AS annual_thb, f.semester_thb::float8 AS semester_thb, f.notes
-                    FROM school_data.version_fees f
-                    JOIN school_data.school_versions v ON v.version_id = f.version_id
-                    WHERE f.version_id = %s
-                    ORDER BY (SELECT min(e.i)
-                              FROM jsonb_array_elements(CASE WHEN jsonb_typeof(v.data_snapshot->'tuition_by_grade') = 'array'
-                                                             THEN v.data_snapshot->'tuition_by_grade' ELSE '[]' END)
-                                   WITH ORDINALITY e(item, i)
-                              WHERE e.item->>'grade_level' = f.grade_label) NULLS LAST, f.grade_label
-                """, (vid,)).fetchall() if vid else []
-                facilities = snap.get("facilities") if has_web else None
-                return {
-                    "version_number": number,
-                    "has_web_data": bool(has_web),
-                    "fees": fees,
-                    "extra_fees": _version_extra_fees(cur, [vid]).get(str(vid), []) if vid else [],
-                    "safety": _version_safety(cur, [vid]).get(str(vid)) if vid else None,
-                    "facilities": [f for f in facilities if isinstance(f, str) and f.strip()] if isinstance(facilities, list) else [],
-                    "school": school,
-                }
-
             return {
-                "version": detail(version_id, row["version_number"], row["data_snapshot"], row["has_web_data"],
+                "version": _version_detail(cur, version_id, row["version_number"], row["data_snapshot"], row["has_web_data"],
                                   _snapshot(row["data_snapshot"]).get("school")),
-                "current": detail(row["current_id"], row["current_number"], row["current_snapshot"],
+                "current": _version_detail(cur, row["current_id"], row["current_number"], row["current_snapshot"],
                                   row["current_has_web_data"], row["live"]),
             }
 

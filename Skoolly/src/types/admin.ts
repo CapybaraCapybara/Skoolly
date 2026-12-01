@@ -287,6 +287,13 @@ export interface VersionDetail {
   school: Record<string, unknown> | null;
 }
 
+/** The published version of one school (GET /api/school/{code}/published) */
+export interface PublishedDetail extends VersionDetail {
+  /** The page the website data was scraped from; null when the version holds no website data */
+  page_url: string | null;
+  web_approved_at: string | null;
+}
+
 export interface VersionCompare {
   version: VersionDetail;
   current: VersionDetail;

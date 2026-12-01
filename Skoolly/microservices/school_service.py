@@ -54,6 +54,7 @@ from supabase_sync import (  # type: ignore
     fetch_school_history,
     fetch_school_versions,
     fetch_version_compare,
+    fetch_published_detail,
     restore_school_version,
     VersionConflict,
 )
@@ -806,6 +807,17 @@ def get_all_schools_history(limit: int = 300, q: str | None = None,
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"อ่านประวัติการแก้ไขไม่สำเร็จ: {e}")
 
+
+@app.get("/api/school/{school_code}/published")
+def get_published_detail(school_code: str):
+    """The data the site shows now for one school (its published version), for the admin's school page."""
+    try:
+        data = fetch_published_detail(school_code.strip())
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    if data is None:
+        raise HTTPException(status_code=404, detail="ไม่พบโรงเรียนนี้")
+    return data
 
 @app.get("/api/school/{school_code}/versions")
 def get_school_versions(school_code: str):

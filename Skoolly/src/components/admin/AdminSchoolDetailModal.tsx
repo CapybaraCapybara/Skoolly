@@ -21,6 +21,7 @@ import {
 import type { OpecSchoolRecord } from "@/types/admin";
 import { SchoolChangeHistory } from "@/components/admin/SchoolChangeHistory";
 import { SchoolVersionHistory } from "@/components/admin/SchoolVersionHistory";
+import { PublishedDataPanel } from "@/components/admin/PublishedDataPanel";
 import { DATA_SOURCE_PARTS, formatThaiDate } from "@/api/sourcesApi";
 import { SchoolMonogram } from "@/components/schools/SchoolMonogram";
 import { ConfirmActionModal } from "@/components/admin/ConfirmActionModal";
@@ -31,6 +32,13 @@ function formatDisplayDate(dateStr?: string | null): string {
   if (!dateStr || dateStr.trim() === "" || dateStr === "—") return "—";
   return formatBackendTime(dateStr, { ...DATE_TIME, second: "2-digit", hour12: false }) ?? dateStr;
 }
+
+type DetailTab = "info" | "web" | "versions";
+const TABS: [DetailTab, string][] = [
+  ["info", "ข้อมูลโรงเรียน"],
+  ["web", "ค่าเทอมและข้อมูลจากเว็บ"],
+  ["versions", "ประวัติเวอร์ชัน"],
+];
 
 interface AdminSchoolDetailModalProps {
   school: OpecSchoolRecord | null;
@@ -54,6 +62,7 @@ export function AdminSchoolDetailModal({
   onVersionRestored,
 }: AdminSchoolDetailModalProps) {
   const [showHistory, setShowHistory] = useState(false);
+  const [tab, setTab] = useState<DetailTab>("info");
   const [versionDialogOpen, setVersionDialogOpen] = useState(false);
   const [copiedWeb, setCopiedWeb] = useState(false);
   const [confirmClosing, setConfirmClosing] = useState(false);
@@ -128,7 +137,7 @@ export function AdminSchoolDetailModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="bg-warm-cream border border-warm-accent rounded-[2rem] w-full max-w-5xl my-auto max-h-[94vh] flex flex-col shadow-2xl overflow-hidden text-warm-charcoal">
+      <div className="bg-warm-cream border border-warm-accent rounded-[2rem] w-full max-w-5xl my-auto h-[94vh] flex flex-col shadow-2xl overflow-hidden text-warm-charcoal">
         {/* =========================================================================
             1. TOP HEADER (Exact format from user's reference image)
            ========================================================================= */}
@@ -209,10 +218,29 @@ export function AdminSchoolDetailModal({
           </button>
         </div>
 
-        {/* =========================================================================
-            2. SCROLLABLE LANDSCAPE BODY (2-Column Grid matching reference image)
-           ========================================================================= */}
-        <div className="p-4 sm:p-6 overflow-y-auto space-y-4 scrollbar-thin bg-white/70">
+        {/* Tabs: OPEC record / what the site shows from the school's website / version history */}
+        <div role="tablist" className="flex shrink-0 gap-1 overflow-x-auto border-b border-warm-accent bg-white px-4 sm:px-5">
+          {TABS.map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={tab === key}
+              onClick={() => setTab(key)}
+              className={
+                "relative whitespace-nowrap px-3.5 py-3 text-sm font-semibold transition-colors cursor-pointer " +
+                (tab === key ? "text-warm-charcoal" : "text-[#a8a29e] hover:text-warm-charcoal")
+              }
+            >
+              {label}
+              {tab === key && <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-warm-bronze" />}
+            </button>
+          ))}
+        </div>
+
+        <div className="p-4 sm:p-6 overflow-y-auto space-y-4 scrollbar-thin bg-white/70 flex-1">
+          {tab === "web" && <PublishedDataPanel key={school.school_code} schoolCode={school.school_code} />}
+          {tab === "info" && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4.5">
             {/* -------------------------------------------------------------
                 CARD 1: ระดับชั้นที่เปิดสอน & หลักสูตร (Top Left)
@@ -664,7 +692,11 @@ export function AdminSchoolDetailModal({
               </div>
             </div>
 
-            {/* CARD 8: ประวัติเวอร์ชัน (UC-11) */}
+          </div>
+          )}
+
+          {tab === "versions" && (
+          <>
             {/* key: a new school starts with fresh state, not one render of the last school's open comparison */}
             <SchoolVersionHistory
               key={school.school_code}
@@ -672,7 +704,6 @@ export function AdminSchoolDetailModal({
               onDialogChange={setVersionDialogOpen}
               onRestored={(n) => onVersionRestored?.(school, n)}
             />
-          </div>
 
           <div className="pt-2">
             <button
@@ -689,6 +720,8 @@ export function AdminSchoolDetailModal({
               </div>
             )}
           </div>
+          </>
+          )}
         </div>
 
         {(school.status === "archived" || school.opec_missing_since) && (
