@@ -13,7 +13,6 @@ import {
   Check,
   Sparkles,
   Edit,
-  ArrowLeft,
   CheckCircle2,
   AlertTriangle,
   History,
@@ -727,7 +726,7 @@ export function AdminSchoolDetailModal({
         {(school.status === "archived" || school.opec_missing_since) && (
           <div className="px-4 py-2.5 border-t border-rose-200 bg-rose-50 text-xs font-semibold text-rose-800 shrink-0">
             {school.status === "archived"
-              ? `ปิดโรงเรียนแล้ว${school.archived_at ? ` เมื่อ ${formatDisplayDate(school.archived_at)}` : ""} ผู้ใช้ไม่เห็นโรงเรียนนี้`
+              ? `ซ่อนจากหน้าเว็บอยู่${school.archived_at ? ` ตั้งแต่ ${formatDisplayDate(school.archived_at)}` : ""} ผู้ใช้ไม่เห็นโรงเรียนนี้`
               : `ไม่อยู่ในรายชื่อ OPEC แล้ว ตั้งแต่ ${formatDisplayDate(school.opec_missing_since)} โรงเรียนอาจปิดไปแล้ว`}
           </div>
         )}
@@ -752,57 +751,55 @@ export function AdminSchoolDetailModal({
             </span>
           </div>
 
+          {/* Only the actions for the open tab; closing is the ✕, Esc or a click outside */}
           <div className="flex flex-wrap items-center gap-2">
-            {onSetClosed && (
-              <button
-                type="button"
-                onClick={() => setConfirmClosing(true)}
-                className="px-4 py-2 bg-white hover:bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs font-bold transition-colors"
-              >
-                {school.status === "archived" ? "เปิดโรงเรียนคืน" : "ปิดโรงเรียน"}
-              </button>
+            {tab === "info" && (
+              <>
+                {onSetClosed && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClosing(true)}
+                    className="px-4 py-2 bg-white hover:bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs font-bold transition-colors"
+                  >
+                    {school.status === "archived" ? "แสดงบนหน้าเว็บอีกครั้ง" : "ซ่อนจากหน้าเว็บ"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onEditWebsite(school)}
+                  className="px-4 py-2 bg-white hover:bg-warm-cream border border-warm-accent text-warm-charcoal rounded-xl text-xs font-bold transition-colors shadow-xs flex items-center gap-1.5"
+                >
+                  <Edit className="w-3.5 h-3.5 text-warm-bronze" />
+                  <span>แก้ไขเว็บไซต์</span>
+                </button>
+                {onResolveSchoolWebsite && (
+                  <button
+                    type="button"
+                    onClick={() => onResolveSchoolWebsite(school.school_code)}
+                    className="px-4 py-2 bg-warm-bronze hover:bg-[#96752a] text-white rounded-xl text-xs font-bold shadow-sm transition-colors flex items-center gap-1.5"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>ค้นหาเว็บไซต์</span>
+                  </button>
+                )}
+              </>
             )}
 
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 bg-white hover:bg-warm-cream border border-warm-accent text-warm-charcoal rounded-xl text-xs font-bold transition-colors shadow-xs flex items-center gap-1.5"
-            >
-              <ArrowLeft className="w-3.5 h-3.5 text-[#78716c]" />
-              <span>ปิด</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onEditWebsite(school)}
-              className="px-4 py-2 bg-warm-cream hover:bg-warm-accent/50 border border-warm-accent text-warm-charcoal rounded-xl text-xs font-bold transition-colors shadow-xs flex items-center gap-1.5"
-            >
-              <Edit className="w-3.5 h-3.5 text-warm-bronze" />
-              <span>แก้ไขเว็บไซต์</span>
-            </button>
-
-            {onResolveSchoolWebsite && (
-              <button
-                type="button"
-                onClick={() => onResolveSchoolWebsite(school.school_code)}
-                className="px-4 py-2 bg-warm-bronze hover:bg-[#96752a] text-white rounded-xl text-xs font-bold shadow-sm transition-colors flex items-center gap-1.5"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>ค้นหาเว็บไซต์</span>
-              </button>
-            )}
-
-            {onScrapeTuition && school.website && (
-              <button
-                type="button"
-                onClick={() => onScrapeTuition(school)}
-                className="px-4 py-2 bg-warm-bronze hover:bg-[#96752a] text-white rounded-xl text-xs font-bold shadow-sm transition-all flex items-center gap-1.5"
-                title="ดึงค่าเทอมจากเว็บไซต์โรงเรียน"
-              >
-                <Sparkles className="w-3.5 h-3.5 fill-current" />
-                <span>Scrape ค่าเทอม</span>
-              </button>
-            )}
+            {tab === "web" &&
+              onScrapeTuition &&
+              (school.website ? (
+                <button
+                  type="button"
+                  onClick={() => onScrapeTuition(school)}
+                  className="px-4 py-2 bg-warm-bronze hover:bg-[#96752a] text-white rounded-xl text-xs font-bold shadow-sm transition-all flex items-center gap-1.5"
+                  title="อ่านค่าเทอม ค่าใช้จ่ายอื่น ความปลอดภัย และสิ่งอำนวยความสะดวกจากเว็บโรงเรียน แล้วส่งร่างไปรอตรวจ"
+                >
+                  <Sparkles className="w-3.5 h-3.5 fill-current" />
+                  <span>Scrape ข้อมูลจากเว็บ</span>
+                </button>
+              ) : (
+                <span className="text-xs text-[#a8a29e]">ยังไม่มีเว็บไซต์ จึง Scrape ไม่ได้ ตั้งเว็บไซต์ในแท็บข้อมูลโรงเรียนก่อน</span>
+              ))}
           </div>
         </div>
       </div>
@@ -822,13 +819,13 @@ export function AdminSchoolDetailModal({
               setIsClosing(false);
             }
           }}
-          title={school.status === "archived" ? "เปิดโรงเรียนนี้คืน?" : "ปิดโรงเรียนนี้?"}
+          title={school.status === "archived" ? "แสดงโรงเรียนนี้บนหน้าเว็บอีกครั้ง?" : "ซ่อนโรงเรียนนี้จากหน้าเว็บ?"}
           description={
             school.status === "archived"
               ? `${school.school_name_th} จะกลับมาแสดงให้ผู้ใช้เห็นอีกครั้ง`
-              : `${school.school_name_th} จะไม่แสดงให้ผู้ใช้เห็นอีก ข้อมูลยังเก็บไว้ และเปิดคืนได้จากตัวกรอง "ปิดแล้ว" ในรายชื่อโรงเรียน`
+              : `${school.school_name_th} จะไม่แสดงให้ผู้ใช้เห็น ใช้กับโรงเรียนที่ปิดกิจการหรือเลิกสอนแล้ว ข้อมูลยังเก็บไว้ครบ และกลับมาแสดงได้จากตัวกรอง "ซ่อนอยู่" ในรายชื่อโรงเรียน`
           }
-          confirmText={school.status === "archived" ? "เปิดคืน" : "ปิดโรงเรียน"}
+          confirmText={school.status === "archived" ? "แสดงอีกครั้ง" : "ซ่อนจากหน้าเว็บ"}
           variant={school.status === "archived" ? "primary" : "danger"}
           iconType={school.status === "archived" ? "help" : "warning"}
           isLoading={isClosing}

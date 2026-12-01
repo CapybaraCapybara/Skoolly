@@ -271,7 +271,7 @@ export async function scrapeSchoolTuition(
   schoolName: string,
   website: string
 ): Promise<{ status: string; message: string }> {
-  return request(`/api/supabase/scrape-school`, "ไม่สามารถเริ่ม Scrape ค่าเทอมได้", {
+  return request(`/api/supabase/scrape-school`, "เริ่ม Scrape ข้อมูลจากเว็บไม่สำเร็จ", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({

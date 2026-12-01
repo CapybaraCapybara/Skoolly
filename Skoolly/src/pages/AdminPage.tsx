@@ -238,7 +238,7 @@ export function AdminPage({
           );
           if (match) {
             setReviewingVersion(match);
-            showToast("Scrape ข้อมูลเรียบร้อย กำลังเปิดหน้าต่างเปรียบเทียบข้อมูลก่อน vs หลัง");
+            showToast("Scrape ข้อมูลจากเว็บเรียบร้อย กำลังเปิดหน้าต่างเปรียบเทียบข้อมูลก่อนและหลัง");
           } else {
             showToast("ไม่พบร่างใหม่ของโรงเรียนนี้");
           }
@@ -335,7 +335,7 @@ export function AdminPage({
     setActionLoading(true);
     const draftsBefore = new Set(pendingVersions.map((v) => v.version_id));
     try {
-      showToast(`กำลังเริ่ม scrape ค่าเทอมและข้อมูลของ ${school.school_name_th}`);
+      showToast(`กำลัง Scrape ข้อมูลจากเว็บของ ${school.school_name_th}`);
       await scrapeSchoolTuition(
         school.school_code,
         school.school_name_en || school.school_name_th,
@@ -348,7 +348,7 @@ export function AdminPage({
       pollProgress();
       await loadPendingVersions();
     } catch (err: any) {
-      showToast(`Scrape ค่าเทอมไม่สำเร็จ: ${err.message || "เกิดข้อผิดพลาด"}`);
+      showToast(`Scrape ข้อมูลจากเว็บไม่สำเร็จ: ${err.message || "เกิดข้อผิดพลาด"}`);
     } finally {
       setActionLoading(false);
     }
@@ -1037,7 +1037,7 @@ export function AdminPage({
                             )}
                             <button type="button" onClick={() => setSelectedSchoolCode(s.school_code)} className={review.btnNavy}>
                               <Eye className="w-4 h-4 text-warm-bronze" />
-                              <span>ตรวจข้อมูลและปิดโรงเรียน</span>
+                              <span>ตรวจข้อมูลและซ่อนจากหน้าเว็บ</span>
                             </button>
                           </div>
                         </div>
@@ -1088,7 +1088,7 @@ export function AdminPage({
                       </div>
                       <div className="max-w-md mx-auto space-y-1">
                         <h3 className="text-sm font-bold text-warm-charcoal">ไม่มีรายการรออนุมัติ</h3>
-                        <p className="text-xs text-[#78716c] leading-relaxed">กด Scrape ในหน้ารายชื่อโรงเรียนเพื่อดึงค่าเทอมใหม่</p>
+                        <p className="text-xs text-[#78716c] leading-relaxed">กด Scrape ในหน้ารายชื่อโรงเรียนเพื่อดึงค่าเทอมและข้อมูลใหม่จากเว็บโรงเรียน</p>
                       </div>
                       <button
                         type="button"
@@ -1297,7 +1297,7 @@ export function AdminPage({
             showToast(`บันทึกไม่สำเร็จ: ${err.message || "เกิดข้อผิดพลาด"}`);
             throw err; // keeps the confirm dialog open
           }
-          showToast(`${closed ? "ปิดโรงเรียนแล้ว" : "เปิดโรงเรียนคืนแล้ว"}: ${s.school_name_th || s.school_name_en}`);
+          showToast(`${closed ? "ซ่อนจากหน้าเว็บแล้ว" : "แสดงบนหน้าเว็บอีกครั้งแล้ว"}: ${s.school_name_th || s.school_name_en}`);
           setSelectedSchoolCode(null);
           loadSchoolsData();
         }}

@@ -43,7 +43,7 @@ export const FIELD_LABELS: Record<string, string> = {
   is_boarding: "มีหอพัก",
   year_established: "ปีที่ก่อตั้ง",
   opec_missing_since: "ไม่อยู่ในรายชื่อ สช. ตั้งแต่",
-  archived_at: "ปิดโรงเรียนเมื่อ",
+  archived_at: "ซ่อนจากหน้าเว็บเมื่อ",
   archived_reason: "เหตุผลที่ปิด",
 };
 

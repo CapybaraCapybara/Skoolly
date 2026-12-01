@@ -399,7 +399,7 @@ export function AdminSchoolsTable({
               className="w-full px-3 py-2.5 rounded-xl border border-[#dcd1bf] bg-white text-xs text-warm-charcoal focus:outline-none focus:ring-2 focus:ring-warm-bronze/30 focus:border-warm-bronze"
             >
               <option value="open">เปิดอยู่ ({schools.length})</option>
-              <option value="closed">ปิดแล้ว ({closedSchools.length})</option>
+              <option value="closed">ซ่อนอยู่ ({closedSchools.length})</option>
             </select>
           </div>
 
@@ -519,7 +519,7 @@ export function AdminSchoolsTable({
                           {s.school_name_th}
                           {s.status === "archived" ? (
                             <span className="ml-2 rounded-full bg-rose-50 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-700">
-                              ปิดแล้ว
+                              ซ่อนอยู่
                             </span>
                           ) : (
                             s.opec_missing_since && (

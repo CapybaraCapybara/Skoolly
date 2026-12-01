@@ -70,7 +70,7 @@ export function PublishedDataPanel({ schoolCode }: { schoolCode: string }) {
       <div className="rounded-2xl border border-dashed border-warm-accent bg-white p-8 text-center">
         <p className="font-bold text-warm-charcoal">ยังไม่มีข้อมูลจากเว็บโรงเรียนที่เผยแพร่อยู่</p>
         <p className="mt-1 text-sm text-[#78716c]">
-          กด “Scrape ค่าเทอม” ด้านล่าง แล้วอนุมัติร่างในหน้ารอตรวจ ค่าเทอม ค่าใช้จ่ายอื่น และข้อมูลความปลอดภัยจะขึ้นตรงนี้
+          กด “Scrape ข้อมูลจากเว็บ” ด้านล่าง แล้วอนุมัติร่างในหน้ารอตรวจ ค่าเทอม ค่าใช้จ่ายอื่น และข้อมูลความปลอดภัยจะขึ้นตรงนี้
         </p>
       </div>
     );
