@@ -187,14 +187,9 @@ export function mapSupabaseToDomainSchool(
   const curriculum = normalizeCurriculum(record.curriculums);
   const location = formatLocation(record);
   const tuitionStart = record.pub_tuition_min_thb ?? 0;
-  const tuitionMax = record.pub_tuition_max_thb ?? null;
   const distance = 0; // True distance only; 0 indicates not computed rather than fake mock formula
   const language = deriveLanguage(curriculum);
   const grades = formatGrades(record);
-  
-  // Official OPEC PDC school logo from database
-  const logoUrl = record.logo_url || null;
-  const image = logoUrl || "";
 
   let badge: string | null = null;
   if (record.is_isat_member) {
@@ -202,12 +197,6 @@ export function mapSupabaseToDomainSchool(
   } else if (record.is_boarding) {
     badge = "Boarding School";
   }
-
-  const lastUpdated =
-    record.pub_data_updated_at ||
-    record.updated_at ||
-    record.created_at ||
-    undefined;
 
   return {
     id,
@@ -220,21 +209,15 @@ export function mapSupabaseToDomainSchool(
     province: record.province?.trim() || undefined,
     levels: record.levels_offered || [],
     tuitionStart,
-    tuitionMax,
     distance,
     language,
     grades,
-    image,
-    logoUrl,
     initials,
     badge,
-    lastUpdated,
     studentCount: record.student_count ?? null,
     teacherCount: record.teacher_count ?? null,
     isBoarding: record.is_boarding ?? false,
     isIsatMember: record.is_isat_member ?? false,
-    websiteUrl: record.official_website_url || null,
-    phone: record.official_phone || record.official_mobile || null,
     coords: mapCoords(record),
   };
 }
@@ -267,7 +250,6 @@ export function mapSupabaseToDomainDetail(
       : [];
 
   const website = record.official_website_url || "";
-  const logoUrl = record.logo_url || null;
 
   const loc = [record.district, record.province].filter((p) => p && p.trim() && p !== "-").join(" ");
   const curric = record.curriculums && record.curriculums.length > 0 ? record.curriculums.join(", ") : "นานาชาติ";
@@ -288,14 +270,9 @@ export function mapSupabaseToDomainDetail(
     }
   }
 
-  // Strictly empty if not verified in database
-  const facilities: string[] = [];
-
   const safety: SchoolDetail["safety"] = record.pub_has_safeguarding_policy
     ? {
         safeguardingPolicy: "ผ่านการตรวจสอบนโยบายคุ้มครองสวัสดิภาพเด็ก (Child Safeguarding Policy)",
-        summary: "โรงเรียนมีนโยบายคุ้มครองความปลอดภัยและสวัสดิภาพของนักเรียนตามเกณฑ์มาตรฐานการรับรองของ สช./ISAT",
-        highlights: ["Child Safeguarding Policy Verified"],
       }
     : undefined;
 
@@ -305,24 +282,17 @@ export function mapSupabaseToDomainDetail(
     teacherCount,
     studentTeacherRatio,
     levelRange: record.level_range || null,
-    levelsOffered: record.levels_offered || [],
     curriculums: record.curriculums || [],
     isBoarding: record.is_boarding ?? false,
     isIsatMember: record.is_isat_member ?? false,
     officialPhone: record.official_phone || record.official_mobile || null,
-    facebookUrl: record.facebook_url || null,
     address: record.address || null,
-    district: record.district || null,
-    subdistrict: record.subdistrict || null,
-    province: record.province || null,
     accreditation,
     website,
     about,
     fees,
-    facilities,
     safety,
     lastUpdated: record.pub_data_updated_at || record.updated_at || record.created_at || "ไม่มีข้อมูล",
-    logoUrl,
     schoolCode: record.opec_school_code || null,
   };
 }

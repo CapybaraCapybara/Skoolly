@@ -1,10 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   X,
   ExternalLink,
   CheckCircle2,
   XCircle,
-  AlertCircle,
   Coins,
   Shield,
   Layers,
@@ -26,12 +25,14 @@ import {
 import type { PendingVersionRecord } from "@/types/admin";
 import type { ApprovalPart } from "@/api/adminApi";
 import { programCategoryLabel } from "@/lib/highlights";
+import { formatBackendTime } from "@/lib/format";
 
 interface VersionApprovalModalProps {
   version: PendingVersionRecord | null;
   onClose: () => void;
   onApprove: (versionId: string, keepLive?: ApprovalPart[]) => Promise<void>;
-  onReject: (versionId: string, reason?: string) => Promise<void>;
+  /** Opens the page's reject dialog for this draft */
+  onReject: () => void;
   onApproveAll?: () => Promise<void>;
   totalPendingCount?: number;
   isActionLoading?: boolean;
@@ -56,11 +57,7 @@ export function VersionApprovalModal({
   isActionLoading = false,
 }: VersionApprovalModalProps) {
   const [activeTab, setActiveTab] = useState<TabKey>("diff");
-  const [isRejecting, setIsRejecting] = useState(false);
-  const [rejectionReason, setRejectionReason] = useState("");
   const [turnedDown, setTurnedDown] = useState<ApprovalPart[]>([]);
-
-  useEffect(() => setTurnedDown([]), [version?.version_id]);
 
   if (!version) return null;
 
@@ -95,20 +92,7 @@ export function VersionApprovalModal({
   const isMediumConfidence = confidenceScore !== null && confidenceScore >= 50 && confidenceScore < 80;
 
   // Format dates
-  const formatDate = (isoString?: string | null) => {
-    if (!isoString) return null;
-    try {
-      const d = new Date(isoString);
-      if (isNaN(d.getTime())) return null;
-      return d.toLocaleDateString("th-TH", {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-      });
-    } catch {
-      return null;
-    }
-  };
+  const formatDate = (isoString?: string | null) => formatBackendTime(isoString);
 
   const currentDateLabel = formatDate(version.submitted_at) || "รอบล่าสุด";
   const prevDateLabel =
@@ -199,13 +183,6 @@ export function VersionApprovalModal({
       now: version.safety?.visitor_access_control,
     },
   ];
-
-  const isVirtualLog = version.version_id?.startsWith("log-");
-
-  const handleConfirmReject = async () => {
-    await onReject(version.version_id, rejectionReason || "ข้อมูลไม่ถูกต้องหรือไม่ผ่านเกณฑ์ตรวจสอบ");
-    setIsRejecting(false);
-  };
 
   const handleConfirmApprove = async () => {
     await onApprove(version.version_id, turnedDown);
@@ -895,112 +872,73 @@ export function VersionApprovalModal({
 
         {/* Modal Footer: Action Buttons */}
         <div className="bg-warm-cream border-t border-warm-accent p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shrink-0">
-          {isVirtualLog ? (
-            <div />
-          ) : (
-            <fieldset className="text-xs text-warm-charcoal space-y-1.5">
-              <legend className="font-bold mb-1">รับข้อมูลหมวดไหนบ้าง</legend>
-              <div className="flex flex-wrap gap-x-4 gap-y-1">
-                {APPROVAL_PARTS.map(([part, label]) => (
-                  <label key={part} className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={!turnedDown.includes(part)}
-                      onChange={() => togglePart(part)}
-                      className="size-4 accent-emerald-600"
-                    />
-                    {label}
-                  </label>
-                ))}
-              </div>
-              <p className="text-[#78716c]">หมวดที่ไม่ติ๊กจะคงข้อมูลของฉบับที่เผยแพร่อยู่ หมวดที่ติ๊กจะขึ้นหน้าเว็บทันทีที่อนุมัติ</p>
-            </fieldset>
-          )}
+          <fieldset className="text-xs text-warm-charcoal space-y-1.5">
+            <legend className="font-bold mb-1">รับข้อมูลหมวดไหนบ้าง</legend>
+            <div className="flex flex-wrap gap-x-4 gap-y-1">
+              {APPROVAL_PARTS.map(([part, label]) => (
+                <label key={part} className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={!turnedDown.includes(part)}
+                    onChange={() => togglePart(part)}
+                    className="size-4 accent-emerald-600"
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+            <p className="text-[#78716c]">หมวดที่ไม่ติ๊กจะคงข้อมูลของฉบับที่เผยแพร่อยู่ หมวดที่ติ๊กจะขึ้นหน้าเว็บทันทีที่อนุมัติ</p>
+          </fieldset>
 
           <div className="flex items-center gap-3 self-end sm:self-center">
-            {/* Reject Button */}
-            {!isRejecting ? (
-              <button
-                type="button"
-                onClick={() => setIsRejecting(true)}
-                disabled={isActionLoading}
-                className="px-4 py-2.5 rounded-xl bg-white border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                <XCircle className="w-4 h-4" />
-                <span>ปฏิเสธฉบับนี้</span>
-              </button>
-            ) : (
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  placeholder="ระบุเหตุผลการปฏิเสธ (ไม่บังคับ)"
-                  value={rejectionReason}
-                  onChange={(e) => setRejectionReason(e.target.value)}
-                  className="px-3 py-2 text-xs border border-[#e5dcce] rounded-xl focus:outline-hidden focus:ring-1 focus:ring-rose-500 bg-white"
-                />
-                <button
-                  type="button"
-                  onClick={handleConfirmReject}
-                  disabled={isActionLoading}
-                  className="px-3 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 shadow-xs cursor-pointer"
-                >
-                  ยืนยันปฏิเสธ
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsRejecting(false)}
-                  className="p-2 text-xs text-[#78716c] hover:text-warm-charcoal"
-                >
-                  ยกเลิก
-                </button>
-              </div>
-            )}
+            <button
+              type="button"
+              onClick={onReject}
+              disabled={isActionLoading}
+              className="px-4 py-2.5 rounded-xl bg-white border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <XCircle className="w-4 h-4" />
+              <span>ปฏิเสธฉบับนี้</span>
+            </button>
 
             {/* Approve Button(s) */}
-            {isVirtualLog ? (
-              <div className="px-4 py-2.5 rounded-xl bg-gray-100 text-gray-500 text-xs font-bold shadow-sm inline-flex items-center gap-2">
-                <AlertCircle className="w-4 h-4" />
-                <span>ประวัติแบบอ่านอย่างเดียว (ไม่อนุมัติ)</span>
-              </div>
-            ) : (
-              <div className="flex flex-wrap items-center gap-2">
-                {/* approve-all takes every part, so it is hidden while a part is unticked */}
-                {totalPendingCount > 1 && onApproveAll && turnedDown.length === 0 && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await onApproveAll();
-                      onClose();
-                    }}
-                    disabled={isActionLoading}
-                    className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-sm transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50 active:scale-95"
-                    title="อนุมัติทุกโรงเรียนที่รออยู่ในคราวเดียว"
-                  >
-                    <Check className="w-4 h-4" />
-                    <span>อนุมัติทั้งหมด ({totalPendingCount})</span>
-                  </button>
-                )}
-
+            <div className="flex flex-wrap items-center gap-2">
+              {/* approve-all takes every part, so it is hidden while a part is unticked */}
+              {totalPendingCount > 1 && onApproveAll && turnedDown.length === 0 && (
                 <button
                   type="button"
-                  onClick={handleConfirmApprove}
-                  disabled={isActionLoading || turnedDown.length === APPROVAL_PARTS.length}
-                  className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md shadow-emerald-600/20 transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50 active:scale-95"
+                  onClick={async () => {
+                    await onApproveAll();
+                    onClose();
+                  }}
+                  disabled={isActionLoading}
+                  className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-sm transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50 active:scale-95"
+                  title="อนุมัติทุกโรงเรียนที่รออยู่ในคราวเดียว"
                 >
-                  {isActionLoading ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>กำลังบันทึกลงฐานข้อมูล…</span>
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>{turnedDown.length ? "อนุมัติเฉพาะหมวดที่ติ๊ก" : "อนุมัติเฉพาะรายการนี้"}</span>
-                    </>
-                  )}
+                  <Check className="w-4 h-4" />
+                  <span>อนุมัติทั้งหมด ({totalPendingCount})</span>
                 </button>
-              </div>
-            )}
+              )}
+
+              <button
+                type="button"
+                onClick={handleConfirmApprove}
+                disabled={isActionLoading || turnedDown.length === APPROVAL_PARTS.length}
+                className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md shadow-emerald-600/20 transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50 active:scale-95"
+              >
+                {isActionLoading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>กำลังบันทึกลงฐานข้อมูล…</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>{turnedDown.length ? "อนุมัติเฉพาะหมวดที่ติ๊ก" : "อนุมัติเฉพาะรายการนี้"}</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       </div>

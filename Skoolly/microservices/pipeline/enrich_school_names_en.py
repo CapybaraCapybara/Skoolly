@@ -213,13 +213,19 @@ def clean_school_en_name(raw_name):
     name = re.sub(r'[\r\n\t]+', ' ', name)
     name = re.sub(r'\s+', ' ', name)
     
-    # Strip leading short acronym prefix e.g. "Hcik — " or "APIS - "
-    name = re.sub(r'^[A-Za-z0-9]{2,6}\s*[\—\-–•·:]\s*', '', name).strip()
+    # Strip a leading acronym of the name itself, e.g. "APIS - American Pacific International School";
+    # a brand with a dash ("PAN-ASIA", "THAI - SINGAPORE") is not an acronym of what follows and stays
+    m = re.match(r'^([A-Za-z0-9]{2,6})\s*[\—\-–•·:]\s*(.+)$', name)
+    if m:
+        initials = "".join(w[0] for w in m.group(2).split() if w[0].isalnum()).upper()
+        if initials.startswith(m.group(1).upper()) or m.group(2).upper().startswith(m.group(1).upper() + " "):
+            name = m.group(2).strip()
     
     # Strip trailing location or slogan suffixes e.g. "| Bangkok", "· Chiang Mai", "- Trend"
     name = re.split(r'[\s]*[\|\–•·][\s]*(?:Bangkok|Chiang Mai|Phuket|Pattaya|Thailand|Home|Official|Trend)', name, flags=re.IGNORECASE)[0].strip()
     name = re.sub(r'^[,\-\.\s\|•·]+|[,\-\.\s\|•·]+$', '', name)
-    name = re.sub(r'\s*\([a-zA-Z0-9\s]+\)$', '', name).strip() # Strip acronym in parens e.g. (acis)
+    # Strip an acronym in brackets, e.g. (acis); "(Khao Yai)" or "(Primary)" names the campus and stays
+    name = re.sub(r'\s*\((?:[A-Z]{2,6}|[a-z]{2,6})\)$', '', name).strip()
     
     if is_garbled_name(name):
         return ""
@@ -234,7 +240,8 @@ def clean_school_en_name(raw_name):
         elif w.lower() in {'of', 'and', 'in', 'at', 'the', 'for', 'to', 'by', 'on'}:
             formatted.append(w.lower())
         else:
-            formatted.append(w.capitalize())
+            # "Pan-Asia", "(Khao": the part after a dash or bracket starts a word too
+            formatted.append(re.sub(r"([-(])([a-z])", lambda m: m.group(1) + m.group(2).upper(), w.capitalize()))
             
     res = " ".join(formatted).strip()
     if res:
@@ -293,7 +300,9 @@ def transliterate_thai_school_to_en(name_th):
             remaining = remaining[len(chunk):].strip()
 
     brand_en = " ".join(en_words).strip()
-    if not brand_en:
+    # A word missing from THAI_TO_EN_TOKEN_MAP stays in Thai, and cleaning would silently drop it
+    # ("เซนต์จอห์น" -> "Saint"): no name beats a wrong one
+    if not brand_en or THAI_CHARS.search(brand_en):
         return ""
         
     return clean_school_en_name(f"{brand_en} {prefix_type}")
@@ -411,9 +420,8 @@ def dynamic_resolve_school_en_name(school):
             return clean_school_en_name(web_en)
 
     # === Tier 4: Morphological & Linguistic Standard Transliteration ===
-    # A word missing from THAI_TO_EN_TOKEN_MAP stays in Thai; no name beats a half-Thai one.
     morph_en = transliterate_thai_school_to_en(th_name)
-    if morph_en and not is_garbled_name(morph_en) and not THAI_CHARS.search(morph_en):
+    if morph_en and not is_garbled_name(morph_en):
         return clean_school_en_name(morph_en)
 
     return ""
@@ -448,6 +456,7 @@ def enrich_all_school_names_en(update_progress):
                 synced_sb = update_supabase_school_names_en(schools, update_progress)
         except Exception as e:
             print("[Supabase Sync Check]", e)
+            raise   # a failed sync must fail the step, as every other step's _sync does
 
         msg = f"โรงเรียนทั้ง {len(schools)} แห่งมีชื่อภาษาอังกฤษแล้ว " + (
             f"บันทึกชื่อที่ต่างจาก Supabase {synced_sb} แห่ง" if has_db else "(ยังไม่ได้ตั้งค่า Supabase จึงไม่ได้ซิงค์)")
@@ -482,6 +491,7 @@ def enrich_all_school_names_en(update_progress):
             update_progress("บันทึกลง Supabase เรียบร้อยแล้ว", total_tasks, total_tasks, f"บันทึกชื่อ EN ที่เปลี่ยนลง Supabase {supabase_synced} แห่ง")
     except Exception as e:
         print("[Supabase Sync Error]", e)
+        raise   # the names are saved locally only: fail the step so the gap shows
 
     summary_msg = (
         f"เติมชื่อภาษาอังกฤษเสร็จแล้ว\n"

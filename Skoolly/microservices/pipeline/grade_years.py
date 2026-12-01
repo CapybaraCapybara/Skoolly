@@ -82,7 +82,7 @@ def _clean(label):
     return text
 
 
-def _tokens(text, year_offset):
+def _tokens(text, year_offset, k_by_age=None):
     """[(start, end, family)] for every grade named in `text`."""
     found = []
 
@@ -100,8 +100,9 @@ def _tokens(text, year_offset):
                 continue
             nums = [int(g) for g in m.groups() if g is not None]
             if convert == "K":
-                # K1-K3 count from อ.1, but a label that goes up to K4/K5 counts by age (K3 = 3 years old)
-                by_age = max(nums) >= 4
+                # K1-K3 count from อ.1, but a school that goes up to K4/K5 counts by age (K3 = 3 years old);
+                # year_rows decides this once per school so "K2" and "K4" on the same page don't collide
+                by_age = k_by_age if k_by_age is not None else max(nums) >= 4
                 idx = [n - 1 if by_age else n + 1 for n in nums]
             elif convert == "YEAR":
                 idx = [n + year_offset for n in nums]
@@ -124,13 +125,13 @@ def _width(found):
     return max(e for _, e, _ in found) - min(s for s, _, _ in found)
 
 
-def grade_span(label, curriculums=()):
+def grade_span(label, curriculums=(), k_by_age=None):
     """(first, last, family) on the 0-16 scale for one tuition label, or None when it can't be read."""
     year_offset = 4 if "AUSTRALIAN" in curriculums and "BRITISH" not in curriculums else 3
     text = _clean(label)
     outside = re.sub(r"\([^)]*\)", " ", text)
-    found = _tokens(outside, year_offset)
-    inside = _tokens(" ".join(re.findall(r"\(([^)]*)\)", text)), year_offset)
+    found = _tokens(outside, year_offset, k_by_age)
+    inside = _tokens(" ".join(re.findall(r"\(([^)]*)\)", text)), year_offset, k_by_age)
     # "Key Stage 2 (Year 3 - 6)" and "Kindergarten (K1-K3)" give the grades inside the brackets;
     # otherwise the brackets hold a synonym ("K1 (FS2)", "Nursery (EY1)") and are ignored
     if inside and (not found or (all(f == "NAMED" for _, _, f in found)
@@ -181,9 +182,13 @@ def year_rows(rows, curriculums=()):
     by_page = sorted(rows, key=lambda r: r.get("page_pos") or 0)
     # A boarding fee sits in the tuition table on some pages but is not a school year
     grades = [r for r in by_page if not re.search(r"\bboarding\b", r.get("grade_level") or "", re.IGNORECASE)]
-    spans = [grade_span(r.get("grade_level"), curriculums) for r in grades]
+    k_by_age = any(re.search(r"\b(?:kg|k|kindergarten|kinder)\s*(?:level\s*)?[45]\b", r.get("grade_level") or "",
+                             re.IGNORECASE) for r in grades)
+    spans = [grade_span(r.get("grade_level"), curriculums, k_by_age) for r in grades]
     if not grades or any(s is None for s in spans):
-        return by_page
+        # shortcut: unreadable labels stay one row each in page order (a band like "Years 7-9" counts
+        # as one year); boarding rows are still dropped. Upgrade by reading the unreadable labels.
+        return grades or by_page
     by_page = grades
 
     out = []

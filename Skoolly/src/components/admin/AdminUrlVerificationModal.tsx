@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   X,
   Globe,
@@ -53,9 +53,11 @@ export function AdminUrlVerificationModal({
   const [editUrlValue, setEditUrlValue] = useState("");
   const [message, setMessage] = useState<{ text: string; type: "success" | "error" } | null>(null);
 
+  const msgTimerRef = useRef<number | null>(null);
   const showMsg = (text: string, type: "success" | "error" = "success") => {
     setMessage({ text, type });
-    window.setTimeout(() => setMessage(null), 4000);
+    if (msgTimerRef.current !== null) window.clearTimeout(msgTimerRef.current);
+    msgTimerRef.current = window.setTimeout(() => setMessage(null), 4000);
   };
 
   const loadData = useCallback(async () => {
@@ -381,9 +383,10 @@ export function AdminUrlVerificationModal({
             </div>
 
             {/* Card 4: Issues Detected */}
-            <div
+            <button
+              type="button"
               onClick={() => setActiveTab("broken")}
-              className={`p-4 rounded-2xl border transition-all cursor-pointer shadow-xs ${
+              className={`w-full text-left p-4 rounded-2xl border transition-all cursor-pointer shadow-xs ${
                 (data?.broken_count ?? 0) > 0
                   ? "bg-rose-50/50 border-rose-200 hover:border-rose-300"
                   : "bg-white border-warm-accent"
@@ -416,7 +419,7 @@ export function AdminUrlVerificationModal({
                   <span className="text-stone-400">ทุกลิงก์ใช้งานได้ปกติ</span>
                 )}
               </div>
-            </div>
+            </button>
           </div>
         </div>
 

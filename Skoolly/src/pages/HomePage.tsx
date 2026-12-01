@@ -94,7 +94,7 @@ function countOptions(valuesPerSchool: string[][]) {
 
 const byThaiName = (a: School, b: School) => schoolNames(a).primary.localeCompare(schoolNames(b).primary, "th");
 // Schools without a published fee go last in both fee orders
-const feeOrLast = (s: School, last: number) => (s.tuitionStart > 0 ? s.tuitionStart : last);
+export const feeOrLast = (s: School, last: number) => (s.tuitionStart > 0 ? s.tuitionStart : last);
 
 function getPageNumbers(current: number, total: number, siblings: number = 2): (number | string)[] {
   if (total <= 7 + siblings) {
@@ -141,7 +141,6 @@ interface HomePageProps {
   onRestrictedAction: (reason: string) => void;
   onSchoolClick: (id: number) => void;
   onOpenCalculator?: () => void;
-  onCompareLimitReached?: (school: School) => void;
 }
 
 export function HomePage({
@@ -152,7 +151,6 @@ export function HomePage({
   onRestrictedAction,
   onSchoolClick,
   onOpenCalculator,
-  onCompareLimitReached,
 }: HomePageProps) {
   // Filters apply as soon as they change; sorting is kept separate from filtering
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
@@ -361,7 +359,7 @@ export function HomePage({
               <div>
                 <div className="mb-1.5 flex items-baseline justify-between gap-2">
                   <label htmlFor="fee-slider" className="text-xs font-bold text-warm-charcoal/60">
-                    ค่าเทอมต่อปี
+                    ค่าเทอมเริ่มต้นต่อปี
                   </label>
                   <span className="text-xs font-bold text-warm-bronze">
                     {filters.maxFee == null ? "ไม่จำกัด" : `ไม่เกิน ฿${filters.maxFee.toLocaleString("en-US")}`}
@@ -508,7 +506,6 @@ export function HomePage({
                   onToggleCompare={onToggleCompare}
                   onToggleFavorite={onToggleFavorite}
                   onSchoolClick={onSchoolClick}
-                  onCompareLimitReached={onCompareLimitReached}
                 />
               ))
               : <NoResults onReset={() => setFilters(DEFAULT_FILTERS)} />
@@ -570,7 +567,7 @@ export function HomePage({
       {/* ── MAP ───────────────────────────────────────────────────────────── */}
       <section className="py-12 border-t border-warm-accent/60">
         <div className="max-w-6xl mx-auto px-4 sm:px-6">
-          <NearbySchools schools={filteredSchools} onOpenSchool={onSchoolClick} />
+          <NearbySchools schools={filteredSchools} loading={loadState === "loading"} onOpenSchool={onSchoolClick} />
         </div>
       </section>
 

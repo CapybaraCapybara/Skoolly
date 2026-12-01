@@ -4,7 +4,6 @@ import {
   Globe,
   MapPin,
   ExternalLink,
-  School,
   Users,
   GraduationCap,
   Building2,
@@ -26,27 +25,11 @@ import { DATA_SOURCE_PARTS, formatThaiDate } from "@/api/sourcesApi";
 import { SchoolMonogram } from "@/components/schools/SchoolMonogram";
 import { ConfirmActionModal } from "@/components/admin/ConfirmActionModal";
 import { schoolInitials } from "@/lib/schoolInitials";
+import { DATE_TIME, formatBackendTime } from "@/lib/format";
 
 function formatDisplayDate(dateStr?: string | null): string {
   if (!dateStr || dateStr.trim() === "" || dateStr === "—") return "—";
-  try {
-    // Handle standard ISO or "YYYY-MM-DD HH:mm:ss" format
-    const cleaned = dateStr.includes("T") ? dateStr : dateStr.replace(" ", "T");
-    const d = new Date(cleaned);
-    if (isNaN(d.getTime())) return dateStr;
-
-    return d.toLocaleString("th-TH", {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hour12: false,
-    });
-  } catch {
-    return dateStr;
-  }
+  return formatBackendTime(dateStr, { ...DATE_TIME, second: "2-digit", hour12: false }) ?? dateStr;
 }
 
 interface AdminSchoolDetailModalProps {
@@ -137,16 +120,6 @@ export function AdminSchoolDetailModal({
   if (school.director_name) admins.push(`ผู้อำนวยการ: ${school.director_name}`);
   if (school.licensee_name) admins.push(`ผู้รับใบอนุญาต: ${school.licensee_name}`);
   if (school.manager_name) admins.push(`ผู้จัดการ: ${school.manager_name}`);
-
-  const hasExtra = Boolean(
-    school.school_history ||
-      school.vision ||
-      school.mission ||
-      school.uniqueness ||
-      school.identity ||
-      school.maxim ||
-      school.tags
-  );
 
   return (
     <div
@@ -543,16 +516,6 @@ export function AdminSchoolDetailModal({
                         Line: {school.line_id}
                       </span>
                     ) : null}
-                    {school.tiktok ? (
-                      <a
-                        href={school.tiktok}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-warm-charcoal hover:underline font-semibold"
-                      >
-                        TikTok
-                      </a>
-                    ) : null}
                     {school.youtube ? (
                       <a
                         href={school.youtube}
@@ -563,7 +526,7 @@ export function AdminSchoolDetailModal({
                         YouTube
                       </a>
                     ) : null}
-                    {!school.facebook && !school.instagram && !school.line_id && !school.tiktok && !school.youtube && (
+                    {!school.facebook && !school.instagram && !school.line_id && !school.youtube && (
                       <span className="text-[#78716c]">—</span>
                     )}
                   </div>
@@ -657,54 +620,6 @@ export function AdminSchoolDetailModal({
                 </div>
               </div>
             </div>
-
-            {/* -------------------------------------------------------------
-                CARD 6: ข้อมูลประวัติ วิสัยทัศน์ & อัตลักษณ์ (Optional)
-               ------------------------------------------------------------- */}
-            {hasExtra && (
-              <div className="lg:col-span-2 bg-white border border-warm-accent rounded-2xl p-4 sm:p-5 shadow-xs flex flex-col gap-3.5">
-                <div className="flex items-center gap-2 pb-2.5 border-b border-warm-accent/80 text-warm-bronze font-bold text-xs uppercase tracking-wide">
-                  <School className="w-4 h-4 text-warm-bronze" />
-                  <span>ประวัติและวิสัยทัศน์</span>
-                </div>
-
-                <div className="space-y-2.5 text-xs">
-                  {school.school_history && (
-                    <div className="flex flex-col gap-1">
-                      <span className="text-[#78716c] font-medium">ประวัติโรงเรียน:</span>
-                      <p className="text-warm-charcoal font-medium leading-relaxed pl-2 border-l-2 border-warm-bronze/40">
-                        {school.school_history}
-                      </p>
-                    </div>
-                  )}
-
-                  {(school.vision || school.mission) && (
-                    <div className="flex flex-col gap-1 pt-1">
-                      <span className="text-[#78716c] font-medium">วิสัยทัศน์ / พันธกิจ:</span>
-                      <p className="text-warm-charcoal font-medium leading-relaxed pl-2 border-l-2 border-[#456ca6]/40">
-                        {[school.vision, school.mission ? `พันธกิจ: ${school.mission}` : ""].filter(Boolean).join(" / ")}
-                      </p>
-                    </div>
-                  )}
-
-                  {(school.uniqueness || school.identity || school.maxim) && (
-                    <div className="flex flex-col gap-1 pt-1">
-                      <span className="text-[#78716c] font-medium">เอกลักษณ์ / อัตลักษณ์:</span>
-                      <p className="text-warm-charcoal font-medium pl-2 border-l-2 border-warm-bronze/40">
-                        {[school.uniqueness, school.identity, school.maxim].filter(Boolean).join(" | ")}
-                      </p>
-                    </div>
-                  )}
-
-                  {school.tags && (
-                    <div className="flex flex-col gap-1 pt-1">
-                      <span className="text-[#78716c] font-medium">แท็ก / ป้ายกำกับ:</span>
-                      <p className="text-warm-charcoal font-medium">{school.tags}</p>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
 
             {/* -------------------------------------------------------------
                 CARD 7: ที่มาของข้อมูลแต่ละส่วน (เหมือนกล่องในหน้าโรงเรียนฝั่งผู้ใช้)

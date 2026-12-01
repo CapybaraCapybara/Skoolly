@@ -3,6 +3,7 @@ import { CheckCircle2, ExternalLink, Loader2, RefreshCw, RotateCcw } from "lucid
 import type { CurriculumReviewItem, CurriculumReviewResponse } from "@/types/admin";
 import { clearSchoolCurriculums, confirmSchoolCurriculums, getCurriculumReview } from "@/api/adminApi";
 import { cn } from "@/lib/utils";
+import { formatBackendTime } from "@/lib/format";
 import { placeInitials, review } from "@/components/admin/reviewStyles";
 
 interface CurriculumReviewProps {
@@ -243,14 +244,7 @@ export function CurriculumReview({ onShowToast, onCountChange }: CurriculumRevie
                         <div>
                           <span className={review.label}>ยืนยันเมื่อ: </span>
                           <strong>
-                            {item.confirmed_at
-                              ? new Date(item.confirmed_at).toLocaleDateString("th-TH", {
-                                  timeZone: "Asia/Bangkok",
-                                  day: "numeric",
-                                  month: "short",
-                                  year: "numeric",
-                                })
-                              : "-"}
+                            {formatBackendTime(item.confirmed_at) ?? "-"}
                           </strong>
                         </div>
                       </>

@@ -26,33 +26,26 @@ def validate_result(data: Dict[str, Any]) -> tuple[list[str], list[str]]:
     tuition_found = data.get("tuition_found", False)
     tuition_by_grade = data.get("tuition_by_grade", [])
 
-    if tuition_found:
-        if not tuition_by_grade:
-            errors.append("Tuition was marked as found, but the grade breakdown table is empty.")
-        else:
-            for i, grade in enumerate(tuition_by_grade):
-                grade_level = grade.get("grade_level")
-                if not grade_level:
-                    errors.append(f"Grade breakdown item at index {i} is missing 'grade_level'.")
-                
-                annual = grade.get("annual_thb")
-                semester = grade.get("semester_thb")
-                if annual is not None and annual < 0:
-                    errors.append(f"Annual tuition for '{grade_level}' cannot be negative: {annual}")
-                if semester is not None and semester < 0:
-                    errors.append(f"Semester tuition for '{grade_level}' cannot be negative: {semester}")
+    if tuition_found and not tuition_by_grade:
+        errors.append("Tuition was marked as found, but the grade breakdown table is empty.")
+    # Rows are checked whatever tuition_found says: save_scraped_draft_version saves them either way
+    for i, grade in enumerate(tuition_by_grade or []):
+        grade_level = grade.get("grade_level")
+        if not grade_level:
+            errors.append(f"Grade breakdown item at index {i} is missing 'grade_level'.")
+        annual = grade.get("annual_thb")
+        semester = grade.get("semester_thb")
+        if annual is not None and annual < 0:
+            errors.append(f"Annual tuition for '{grade_level}' cannot be negative: {annual}")
+        if semester is not None and semester < 0:
+            errors.append(f"Semester tuition for '{grade_level}' cannot be negative: {semester}")
 
-        # Validate minimum and maximum bounds
-        min_thb = data.get("tuition_min_thb")
-        max_thb = data.get("tuition_max_thb")
-        if min_thb is not None and min_thb < 0:
-            errors.append(f"Minimum tuition cannot be negative: {min_thb}")
-        if max_thb is not None and max_thb < 0:
-            errors.append(f"Maximum tuition cannot be negative: {max_thb}")
-    else:
-        # If tuition is not found, we don't strictly fail the scrape, but we warn or flag it if needed.
-        # But for this system, we permit it as long as the status is ok.
-        pass
+    min_thb = data.get("tuition_min_thb")
+    max_thb = data.get("tuition_max_thb")
+    if min_thb is not None and min_thb < 0:
+        errors.append(f"Minimum tuition cannot be negative: {min_thb}")
+    if max_thb is not None and max_thb < 0:
+        errors.append(f"Maximum tuition cannot be negative: {max_thb}")
 
     # Rule 3: Hidden costs validation
     hidden_costs = data.get("hidden_costs", [])

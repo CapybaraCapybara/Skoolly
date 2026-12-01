@@ -1,7 +1,6 @@
 import type { DataSources } from "@/api/sourcesApi";
 
 export interface OpecSchoolRecord {
-  no?: number;
   school_code: string;
   school_name_th: string;
   school_name_en?: string;
@@ -18,17 +17,6 @@ export interface OpecSchoolRecord {
   longitude?: string | number;
   gps_source?: string;
   gps_precision?: string; // "Exact" | "Approximate" | "None"
-  // Written by the GPS button (enrich_school_gps.py, method "consensus-v3"), or "manual"
-  // for a pin an admin placed by hand in the past, which nothing overwrites
-  gps_method?: string;
-  gps_locked?: boolean;
-  gps_manual?: { source: string; note: string; by: string; at: string };
-  gps_confidence?: "high" | "medium" | "low"; // high: independent sources agree; medium: one name-verified POI
-  gps_confirmed_by?: string[]; // sources that agreed on the chosen point
-  gps_evidence?: GpsEvidence[]; // every candidate pin, for review
-  gps_anchor?: { level: "tambon" | "amphoe"; lat: number; lon: number; label: string } | null;
-  opec_latitude?: string; // raw OPEC pin, never overwritten
-  opec_longitude?: string;
   opec_profile_url?: string;
   data_sources?: DataSources; // where each part of the record came from and when
   levels_offered?: string[];
@@ -45,14 +33,6 @@ export interface OpecSchoolRecord {
   archived_at?: string | null;
   /** When OPEC stopped listing the school; null while OPEC lists it */
   opec_missing_since?: string | null;
-  school_history?: string;
-  vision?: string;
-  mission?: string;
-  maxim?: string;
-  uniqueness?: string;
-  identity?: string;
-  tags?: string;
-  school_logo_url?: string;
   is_isat_member?: boolean;
   is_boarding?: boolean;
   year_established?: number;
@@ -60,31 +40,11 @@ export interface OpecSchoolRecord {
   isat_school_name?: string;
   line_id?: string;
   instagram?: string;
-  tiktok?: string;
   youtube?: string;
   fetched_at?: string;
   last_updated?: string;
   /** The published version the page shows; sent back with an edit so a stale page gets 409 */
   current_published_version_id?: string | null;
-}
-
-/** One candidate pin the GPS button considered, with its distance from the chosen point. */
-export interface GpsEvidence {
-  source: "opec" | "website" | "osm" | "arcgis_poi" | "arcgis_address" | "overture" | "dopa";
-  lat?: number; // absent for sources whose coordinates may not be stored (ArcGIS)
-  lon?: number;
-  distance_m: number | null; // null when no point was chosen
-  label: string;
-  pin?: "place" | "camera"; // website pins only: the marker itself, or Google's view centre
-  origin?: "school" | "google"; // website pins only: written by the school, or taken from a Google embed
-  keys?: string[]; // Overture only: how identity was matched (domain / phone / facebook / name)
-  confidence?: number; // Overture only: the record's own existence confidence
-  overture_id?: string;
-  category?: string;
-  score?: number; // name-match strength (OSM / ArcGIS POI)
-  osm_id?: string;
-  anchor_m?: number; // distance from the registered tambon/amphoe/khet centre
-  shared?: boolean; // an OPEC pin that another record also uses
 }
 
 export interface ScraperProgressState {
@@ -135,7 +95,6 @@ export interface WebsiteRegistryItem {
   website_source: string;
   is_verified: boolean;
   status: "verified" | "opec" | "probed" | "missing";
-  ref_url?: string;
   verified_at?: string;
   verified_at_display?: string;
   verified_by?: string;
@@ -233,7 +192,6 @@ export interface PendingVersionRecord {
   previous_safety?: VersionSafetyData | null;
   previous_curriculums?: string[];
   added_curriculums?: string[]; // scraped names whose curriculum code the school did not have before
-  previous_facilities?: string[];
   previous_general_info?: {
     about?: string;
     founded?: string;

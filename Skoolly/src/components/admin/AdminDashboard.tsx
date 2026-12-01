@@ -118,14 +118,15 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
   }, [provinceStats, provinceSearch]);
 
   // Education Level Stats
+  // Each card's click opens the same list its count was taken from
   const levelStats = useMemo(() => {
-    let preK = 0;
-    let k = 0;
-    let primary = 0;
-    let lowerSec = 0;
-    let upperSec = 0;
-    let allThrough = 0;
-    let earlyYearsOnly = 0;
+    const preK: OpecSchoolRecord[] = [];
+    const k: OpecSchoolRecord[] = [];
+    const primary: OpecSchoolRecord[] = [];
+    const lowerSec: OpecSchoolRecord[] = [];
+    const upperSec: OpecSchoolRecord[] = [];
+    const allThrough: OpecSchoolRecord[] = [];
+    const earlyYearsOnly: OpecSchoolRecord[] = [];
 
     const total = schools.length || 1;
 
@@ -141,26 +142,27 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
       const hasLow = text.includes("มัธยมศึกษาตอนต้น") || text.includes("ม.ต้น") || text.includes("middle");
       const hasUp = text.includes("มัธยมศึกษาตอนปลาย") || text.includes("ม.ปลาย") || text.includes("high school");
 
-      if (hasPreK) preK++;
-      if (hasK) k++;
-      if (hasPri) primary++;
-      if (hasLow) lowerSec++;
-      if (hasUp) upperSec++;
+      if (hasPreK) preK.push(s);
+      if (hasK) k.push(s);
+      if (hasPri) primary.push(s);
+      if (hasLow) lowerSec.push(s);
+      if (hasUp) upperSec.push(s);
 
       if ((hasPreK || hasK) && hasPri && (hasLow || hasUp)) {
-        allThrough++;
+        allThrough.push(s);
       }
       if ((hasPreK || hasK) && !hasPri && !hasLow && !hasUp) {
-        earlyYearsOnly++;
+        earlyYearsOnly.push(s);
       }
     });
 
+    const stat = (list: OpecSchoolRecord[]) => ({ list, count: list.length, pct: Math.round((list.length / total) * 100) });
     return {
-      preK: { count: preK, pct: Math.round((preK / total) * 100) },
-      k: { count: k, pct: Math.round((k / total) * 100) },
-      primary: { count: primary, pct: Math.round((primary / total) * 100) },
-      lowerSec: { count: lowerSec, pct: Math.round((lowerSec / total) * 100) },
-      upperSec: { count: upperSec, pct: Math.round((upperSec / total) * 100) },
+      preK: stat(preK),
+      k: stat(k),
+      primary: stat(primary),
+      lowerSec: stat(lowerSec),
+      upperSec: stat(upperSec),
       allThrough,
       earlyYearsOnly,
     };
@@ -267,9 +269,10 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
       {/* 6 Interactive KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3.5">
         {/* KPI 1 */}
-        <div
+        <button
+          type="button"
           onClick={() => onOpenDrillDown("โรงเรียนทั้งหมด", "ข้อมูลจาก สช.", schools)}
-          className="p-4 rounded-[2rem] bg-warm-cream border border-warm-accent hover:border-warm-bronze hover:shadow-md transition-all cursor-pointer group shadow-xs"
+          className="w-full text-left p-4 rounded-[2rem] bg-warm-cream border border-warm-accent hover:border-warm-bronze hover:shadow-md transition-all cursor-pointer group shadow-xs"
         >
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold text-[#78716c]">โรงเรียนทั้งหมด</span>
@@ -283,12 +286,13 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
           <div className="text-xs text-warm-bronze mt-1 flex items-center gap-1 font-bold">
             ข้อมูลจาก สช.
           </div>
-        </div>
+        </button>
 
         {/* KPI 2 */}
-        <div
+        <button
+          type="button"
           onClick={() => onOpenDrillDown("จังหวัดที่มีโรงเรียน", "", schools)}
-          className="p-4 rounded-[2rem] bg-warm-cream border border-warm-accent hover:border-[#456ca6] hover:shadow-md transition-all cursor-pointer group shadow-xs"
+          className="w-full text-left p-4 rounded-[2rem] bg-warm-cream border border-warm-accent hover:border-[#456ca6] hover:shadow-md transition-all cursor-pointer group shadow-xs"
         >
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold text-[#78716c]">จังหวัดที่เปิดสอน</span>
@@ -302,12 +306,13 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
           <div className="text-xs text-[#456ca6] mt-1 flex items-center gap-1 font-bold">
             ทั่วประเทศไทย
           </div>
-        </div>
+        </button>
 
         {/* KPI 3 */}
-        <div
+        <button
+          type="button"
           onClick={() => onOpenDrillDown("นักเรียนรวม", "", schools)}
-          className="p-4 rounded-[2rem] bg-warm-cream border border-warm-accent hover:border-[#456ca6] hover:shadow-md transition-all cursor-pointer group shadow-xs"
+          className="w-full text-left p-4 rounded-[2rem] bg-warm-cream border border-warm-accent hover:border-[#456ca6] hover:shadow-md transition-all cursor-pointer group shadow-xs"
         >
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold text-[#78716c]">นักเรียนรวม</span>
@@ -321,12 +326,13 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
           <div className="text-xs text-[#456ca6] mt-1 font-bold">
             เฉลี่ย {kpi.avgStudents.toLocaleString()} คน/รร.
           </div>
-        </div>
+        </button>
 
         {/* KPI 4 */}
-        <div
+        <button
+          type="button"
           onClick={() => onOpenDrillDown("ครูและบุคลากร", "", schools)}
-          className="p-4 rounded-[2rem] bg-warm-cream border border-warm-accent hover:border-warm-bronze hover:shadow-md transition-all cursor-pointer group shadow-xs"
+          className="w-full text-left p-4 rounded-[2rem] bg-warm-cream border border-warm-accent hover:border-warm-bronze hover:shadow-md transition-all cursor-pointer group shadow-xs"
         >
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold text-[#78716c]">ครูและบุคลากร</span>
@@ -340,10 +346,11 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
           <div className="text-xs text-warm-bronze mt-1 font-bold">
             นักเรียนต่อครู ~{kpi.ratio} : 1
           </div>
-        </div>
+        </button>
 
         {/* KPI 5 */}
-        <div
+        <button
+          type="button"
           onClick={() =>
             onOpenDrillDown(
               "โรงเรียนที่มีเว็บไซต์",
@@ -351,7 +358,7 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
               schools.filter((s) => s.website && s.website.trim())
             )
           }
-          className="p-4 rounded-[2rem] bg-warm-cream border border-warm-accent hover:border-warm-bronze hover:shadow-md transition-all cursor-pointer group shadow-xs"
+          className="w-full text-left p-4 rounded-[2rem] bg-warm-cream border border-warm-accent hover:border-warm-bronze hover:shadow-md transition-all cursor-pointer group shadow-xs"
         >
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold text-[#78716c]">มีเว็บไซต์</span>
@@ -365,10 +372,11 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
           <div className="text-xs text-warm-bronze mt-1 font-bold">
             {kpi.websites} จาก {kpi.total} แห่ง
           </div>
-        </div>
+        </button>
 
         {/* KPI 6 */}
-        <div
+        <button
+          type="button"
           onClick={() =>
             onOpenDrillDown(
               "พิกัดระดับอาคาร",
@@ -376,7 +384,7 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
               schools.filter((s) => s.gps_precision === "Exact")
             )
           }
-          className="p-4 rounded-[2rem] bg-warm-cream border border-warm-accent hover:border-[#456ca6] hover:shadow-md transition-all cursor-pointer group shadow-xs"
+          className="w-full text-left p-4 rounded-[2rem] bg-warm-cream border border-warm-accent hover:border-[#456ca6] hover:shadow-md transition-all cursor-pointer group shadow-xs"
         >
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold text-[#78716c]">พิกัดระดับอาคาร</span>
@@ -390,7 +398,7 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
           <div className="text-xs text-[#456ca6] mt-1 font-bold">
             {kpi.gpsExact} แห่ง
           </div>
-        </div>
+        </button>
       </div>
 
       {/* Data completeness: each count opens the list of schools behind it */}
@@ -469,7 +477,8 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
 
           <div className="space-y-2 overflow-y-auto max-h-80 pr-1 scrollbar-thin">
             {filteredProvinces.map((p) => (
-              <div
+              <button
+                type="button"
                 key={p.province}
                 onClick={() =>
                   onOpenDrillDown(
@@ -478,7 +487,7 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
                     schools.filter((s) => s.province?.trim() === p.province)
                   )
                 }
-                className="p-3 rounded-2xl bg-white/70 hover:bg-warm-cream border border-warm-accent/60 cursor-pointer transition-all flex items-center justify-between group"
+                className="w-full text-left p-3 rounded-2xl bg-white/70 hover:bg-warm-cream border border-warm-accent/60 cursor-pointer transition-all flex items-center justify-between group"
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
@@ -506,7 +515,7 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
                   </span>
                   <ChevronRight className="w-4 h-4 text-[#a8a29e] group-hover:text-warm-bronze transition-colors" />
                 </div>
-              </div>
+              </button>
             ))}
           </div>
         </div>
@@ -524,137 +533,39 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              <div
-                onClick={() =>
-                  onOpenDrillDown(
-                    "ระดับ ก่อนอนุบาล",
-                    "",
-                    schools.filter((s) =>
-                      [...(s.levels_offered || []), s.level_range || ""].join(" ").includes("ก่อนอนุบาล")
-                    )
-                  )
-                }
-                className="p-3.5 rounded-2xl bg-white/70 border border-warm-accent/70 hover:border-[#456ca6] cursor-pointer transition-all"
-              >
-                <div className="text-xl font-bold text-warm-charcoal">
-                  {levelStats.preK.count}
-                </div>
-                <div className="text-xs font-bold text-warm-charcoal/80">
-                  ก่อนอนุบาล
-                </div>
-                <div className="text-xs text-[#456ca6] font-semibold mt-0.5">
-                  {levelStats.preK.pct}% ของทั้งหมด
-                </div>
-              </div>
-
-              <div
-                onClick={() =>
-                  onOpenDrillDown(
-                    "ระดับ อนุบาล",
-                    "",
-                    schools.filter((s) =>
-                      [...(s.levels_offered || []), s.level_range || ""].join(" ").includes("อนุบาล")
-                    )
-                  )
-                }
-                className="p-3.5 rounded-2xl bg-white/70 border border-warm-accent/70 hover:border-[#456ca6] cursor-pointer transition-all"
-              >
-                <div className="text-xl font-bold text-warm-charcoal">
-                  {levelStats.k.count}
-                </div>
-                <div className="text-xs font-bold text-warm-charcoal/80">
-                  อนุบาล
-                </div>
-                <div className="text-xs text-[#456ca6] font-semibold mt-0.5">
-                  {levelStats.k.pct}% ของทั้งหมด
-                </div>
-              </div>
-
-              <div
-                onClick={() =>
-                  onOpenDrillDown(
-                    "ระดับ ประถมศึกษา",
-                    "",
-                    schools.filter((s) =>
-                      [...(s.levels_offered || []), s.level_range || ""].join(" ").includes("ประถม")
-                    )
-                  )
-                }
-                className="p-3.5 rounded-2xl bg-white/70 border border-warm-accent/70 hover:border-[#456ca6] cursor-pointer transition-all"
-              >
-                <div className="text-xl font-bold text-warm-charcoal">
-                  {levelStats.primary.count}
-                </div>
-                <div className="text-xs font-bold text-warm-charcoal/80">
-                  ประถม
-                </div>
-                <div className="text-xs text-[#456ca6] font-semibold mt-0.5">
-                  {levelStats.primary.pct}% ของทั้งหมด
-                </div>
-              </div>
-
-              <div
-                onClick={() =>
-                  onOpenDrillDown(
-                    "ระดับ มัธยมศึกษาตอนต้น",
-                    "",
-                    schools.filter((s) =>
-                      [...(s.levels_offered || []), s.level_range || ""].join(" ").includes("มัธยมศึกษาตอนต้น")
-                    )
-                  )
-                }
-                className="p-3.5 rounded-2xl bg-white/70 border border-warm-accent/70 hover:border-[#456ca6] cursor-pointer transition-all"
-              >
-                <div className="text-xl font-bold text-warm-charcoal">
-                  {levelStats.lowerSec.count}
-                </div>
-                <div className="text-xs font-bold text-warm-charcoal/80">
-                  มัธยมศึกษาตอนต้น
-                </div>
-                <div className="text-xs text-[#456ca6] font-semibold mt-0.5">
-                  {levelStats.lowerSec.pct}% ของทั้งหมด
-                </div>
-              </div>
-
-              <div
-                onClick={() =>
-                  onOpenDrillDown(
-                    "ระดับ มัธยมศึกษาตอนปลาย",
-                    "",
-                    schools.filter((s) =>
-                      [...(s.levels_offered || []), s.level_range || ""].join(" ").includes("มัธยมศึกษาตอนปลาย")
-                    )
-                  )
-                }
-                className="p-3.5 rounded-2xl bg-white/70 border border-warm-accent/70 hover:border-[#456ca6] cursor-pointer transition-all"
-              >
-                <div className="text-xl font-bold text-warm-charcoal">
-                  {levelStats.upperSec.count}
-                </div>
-                <div className="text-xs font-bold text-warm-charcoal/80">
-                  มัธยมศึกษาตอนปลาย
-                </div>
-                <div className="text-xs text-[#456ca6] font-semibold mt-0.5">
-                  {levelStats.upperSec.pct}% ของทั้งหมด
-                </div>
-              </div>
+              {([
+                ["ก่อนอนุบาล", "ก่อนอนุบาล", levelStats.preK],
+                ["อนุบาล", "อนุบาล", levelStats.k],
+                ["ประถมศึกษา", "ประถม", levelStats.primary],
+                ["มัธยมศึกษาตอนต้น", "มัธยมศึกษาตอนต้น", levelStats.lowerSec],
+                ["มัธยมศึกษาตอนปลาย", "มัธยมศึกษาตอนปลาย", levelStats.upperSec],
+              ] as const).map(([title, label, st]) => (
+                <button
+                  key={title}
+                  type="button"
+                  onClick={() => onOpenDrillDown(`ระดับ ${title}`, "", st.list)}
+                  className="w-full text-left p-3.5 rounded-2xl bg-white/70 border border-warm-accent/70 hover:border-[#456ca6] cursor-pointer transition-all"
+                >
+                  <div className="text-xl font-bold text-warm-charcoal">
+                    {st.count}
+                  </div>
+                  <div className="text-xs font-bold text-warm-charcoal/80">
+                    {label}
+                  </div>
+                  <div className="text-xs text-[#456ca6] font-semibold mt-0.5">
+                    {st.pct}% ของทั้งหมด
+                  </div>
+                </button>
+              ))}
             </div>
           </div>
 
           {/* Highlights Banners */}
           <div className="space-y-2.5 pt-2">
-            <div
-              onClick={() =>
-                onOpenDrillDown(
-                  "เปิดสอนอนุบาลถึงมัธยม",
-                  "",
-                  schools.filter((s) => {
-                    const t = [...(s.levels_offered || []), s.level_range || ""].join(" ").toLowerCase();
-                    return (t.includes("อนุบาล") || t.includes("ก่อนอนุบาล")) && t.includes("ประถม") && (t.includes("ม.ต้น") || t.includes("ม.ปลาย"));
-                  })
-                )
-              }
-              className="p-3.5 rounded-2xl bg-warm-cream border border-warm-accent flex items-center justify-between cursor-pointer hover:border-[#456ca6] hover:shadow-xs transition-all"
+            <button
+              type="button"
+              onClick={() => onOpenDrillDown("เปิดสอนอนุบาลถึงมัธยม", "", levelStats.allThrough)}
+              className="w-full text-left p-3.5 rounded-2xl bg-warm-cream border border-warm-accent flex items-center justify-between cursor-pointer hover:border-[#456ca6] hover:shadow-xs transition-all"
             >
               <div className="flex items-center gap-3">
                 <div className="w-9 h-9 rounded-xl bg-[#456ca6]/15 text-[#456ca6] flex items-center justify-center flex-shrink-0">
@@ -667,22 +578,14 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
                 </div>
               </div>
               <div className="text-base font-bold text-[#456ca6]">
-                {levelStats.allThrough} แห่ง
+                {levelStats.allThrough.length} แห่ง
               </div>
-            </div>
+            </button>
 
-            <div
-              onClick={() =>
-                onOpenDrillDown(
-                  "เฉพาะปฐมวัย",
-                  "",
-                  schools.filter((s) => {
-                    const t = [...(s.levels_offered || []), s.level_range || ""].join(" ").toLowerCase();
-                    return (t.includes("อนุบาล") || t.includes("ก่อนอนุบาล")) && !t.includes("ประถม");
-                  })
-                )
-              }
-              className="p-3.5 rounded-2xl bg-warm-cream border border-warm-accent flex items-center justify-between cursor-pointer hover:border-[#456ca6] hover:shadow-xs transition-all"
+            <button
+              type="button"
+              onClick={() => onOpenDrillDown("เฉพาะปฐมวัย", "", levelStats.earlyYearsOnly)}
+              className="w-full text-left p-3.5 rounded-2xl bg-warm-cream border border-warm-accent flex items-center justify-between cursor-pointer hover:border-[#456ca6] hover:shadow-xs transition-all"
             >
               <div className="flex items-center gap-3">
                 <div className="w-9 h-9 rounded-xl bg-[#456ca6]/15 text-[#456ca6] flex items-center justify-center flex-shrink-0">
@@ -695,9 +598,9 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
                 </div>
               </div>
               <div className="text-base font-bold text-[#456ca6]">
-                {levelStats.earlyYearsOnly} แห่ง
+                {levelStats.earlyYearsOnly.length} แห่ง
               </div>
-            </div>
+            </button>
           </div>
         </div>
       </div>
@@ -733,7 +636,8 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
 
           <div className="space-y-2 overflow-y-auto max-h-80 pr-1 scrollbar-thin">
             {filteredCurriculums.map((c) => (
-              <div
+              <button
+                type="button"
                 key={c.name}
                 onClick={() =>
                   onOpenDrillDown(
@@ -745,7 +649,7 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
                     })
                   )
                 }
-                className="p-3 rounded-2xl bg-white/70 hover:bg-warm-cream border border-warm-accent/60 cursor-pointer transition-all flex items-center justify-between group"
+                className="w-full text-left p-3 rounded-2xl bg-white/70 hover:bg-warm-cream border border-warm-accent/60 cursor-pointer transition-all flex items-center justify-between group"
               >
                 <div className="min-w-0 flex-1 pr-3">
                   <div className="font-bold text-xs text-warm-charcoal truncate">
@@ -768,7 +672,7 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
                   </span>
                   <ChevronRight className="w-4 h-4 text-[#a8a29e] group-hover:text-warm-bronze transition-colors" />
                 </div>
-              </div>
+              </button>
             ))}
           </div>
         </div>
@@ -844,7 +748,8 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
 
             <div className="grid grid-cols-2 gap-3.5 mb-4">
               {/* ISAT Member Card */}
-              <div
+              <button
+                type="button"
                 onClick={() =>
                   onOpenDrillDown(
                     "สมาชิกสมาคม ISAT",
@@ -852,7 +757,7 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
                     schools.filter((s) => s.is_isat_member)
                   )
                 }
-                className="p-4 rounded-2xl bg-white/70 border border-warm-accent hover:border-[#456ca6] cursor-pointer hover:shadow-xs transition-all"
+                className="w-full text-left p-4 rounded-2xl bg-white/70 border border-warm-accent hover:border-[#456ca6] cursor-pointer hover:shadow-xs transition-all"
               >
                 <div className="flex items-center justify-between mb-1.5">
                   <div className="text-2xl lg:text-3xl font-bold text-[#456ca6]">
@@ -868,10 +773,11 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
                 <div className="text-xs text-[#456ca6] mt-0.5 font-bold">
                   {isatStats.isatPct}% ของโรงเรียนทั้งหมด
                 </div>
-              </div>
+              </button>
 
               {/* Boarding School Card */}
-              <div
+              <button
+                type="button"
                 onClick={() =>
                   onOpenDrillDown(
                     "โรงเรียนประจำ",
@@ -879,7 +785,7 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
                     schools.filter((s) => s.is_boarding)
                   )
                 }
-                className="p-4 rounded-2xl bg-white/70 border border-warm-accent hover:border-warm-bronze cursor-pointer hover:shadow-xs transition-all"
+                className="w-full text-left p-4 rounded-2xl bg-white/70 border border-warm-accent hover:border-warm-bronze cursor-pointer hover:shadow-xs transition-all"
               >
                 <div className="flex items-center justify-between mb-1.5">
                   <div className="text-2xl lg:text-3xl font-bold text-warm-bronze">
@@ -895,7 +801,7 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
                 <div className="text-xs text-warm-bronze mt-0.5 font-bold">
                   {isatStats.boardingPct}% ของโรงเรียนทั้งหมด
                 </div>
-              </div>
+              </button>
             </div>
           </div>
 
@@ -917,7 +823,8 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
 
           <div className="space-y-2 overflow-y-auto max-h-72 pr-1 scrollbar-thin">
             {isatStats.topAccreditations.map((acc) => (
-              <div
+              <button
+                type="button"
                 key={acc.name}
                 onClick={() =>
                   onOpenDrillDown(
@@ -926,7 +833,7 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
                     schools.filter((s) => (s.accreditations || []).includes(acc.name))
                   )
                 }
-                className="p-3 rounded-2xl bg-white/70 hover:bg-teal-50/40 border border-warm-accent/60 hover:border-teal-300 cursor-pointer transition-all flex items-center justify-between group"
+                className="w-full text-left p-3 rounded-2xl bg-white/70 hover:bg-teal-50/40 border border-warm-accent/60 hover:border-teal-300 cursor-pointer transition-all flex items-center justify-between group"
               >
                 <div className="min-w-0 flex-1 pr-3">
                   <div className="flex items-center gap-2">
@@ -951,7 +858,7 @@ export function AdminDashboard({ schools, onOpenDrillDown }: AdminDashboardProps
                   </span>
                   <ChevronRight className="w-4 h-4 text-[#a8a29e] group-hover:text-teal-700 transition-colors" />
                 </div>
-              </div>
+              </button>
             ))}
           </div>
         </div>

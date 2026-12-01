@@ -43,7 +43,6 @@ from data_manager import load_schools, save_schools
 GPS_METHOD = "consensus-v3"
 
 AGREE_M = 350          # two pins this close are the same campus
-AGREE_CAMERA_M = 450   # a Google embed camera centre sits up to ~300 m from its marker
 AGREE_CAMPUS_M = 600   # OSM campus centre vs a gate pin, when the campus outline is unknown
 CENTROID_M = 150       # an OPEC/address pin this close to a tambon/amphoe centre is that centre
 # ~3 km slack around the registered area's ArcGIS extent. That extent is a symmetric box
@@ -125,30 +124,6 @@ def clean_thai_addr(addr):
         return ""
     txt = re.sub(r'[\r\n\t]+', ' ', str(addr).strip())
     return re.sub(r'\s+', ' ', txt)
-
-
-def format_full_thai_address(school):
-    """Constructs a clean, normalized full Thai address string from school fields"""
-    parts = []
-    raw_addr = clean_thai_addr(school.get("address", ""))
-    subdistrict = clean_thai_addr(school.get("subdistrict", ""))
-    district = clean_thai_addr(school.get("district", ""))
-    province = clean_thai_addr(school.get("province", ""))
-    postcode = clean_thai_addr(school.get("postcode", ""))
-
-    if raw_addr:
-        parts.append(raw_addr)
-    if subdistrict and subdistrict not in raw_addr:
-        prefix = "แขวง" if "กรุงเทพ" in province else "ตำบล"
-        parts.append(subdistrict if subdistrict.startswith(("ต.", "แขวง", "ตำบล")) else f"{prefix}{subdistrict}")
-    if district and district not in raw_addr:
-        prefix = "เขต" if "กรุงเทพ" in province else "อำเภอ"
-        parts.append(district if district.startswith(("อ.", "เขต", "อำเภอ")) else f"{prefix}{district}")
-    if province and province not in raw_addr:
-        parts.append(province if province.startswith(("จ.", "จังหวัด")) else f"จ.{province}")
-    if postcode and postcode not in raw_addr:
-        parts.append(postcode)
-    return " ".join(parts).strip()
 
 
 def _radii(province, anchor):
@@ -257,7 +232,7 @@ def collect_candidates(school, website_url):
     areas_ref = registered_areas(school)
     anchor = areas_ref[0] if areas_ref else None
     tight, loose = _radii(prov, anchor)
-    cands, areas = [], []
+    cands = []
 
     # The website crawl is the slowest step; run it alongside the ArcGIS queries.
     pin_pool = ThreadPoolExecutor(max_workers=1)
@@ -302,16 +277,13 @@ def collect_candidates(school, website_url):
                 cands.append(c)
 
     raw_addr = clean_thai_addr(school.get("address"))
-    for q in (format_full_thai_address(school), re.sub(r'^\d+[\d/\-]*\s*', '', raw_addr)):
+    # OPEC's address already names the tambon, amphoe and province, so it is the full query
+    for q in (raw_addr, re.sub(r'^\d+[\d/\-]*\s*', '', raw_addr)):
         if len(q) < 6:
             continue
         for lat, lon, at, match, place, score in src.arcgis(q, 3):
             if at in src.ADDR_TYPE_ADDRESS:
                 cands.append(src.candidate(lat, lon, "arcgis_address", "address", f"{at}: {match}"))
-            elif at in src.ADDR_TYPE_AREA_RANK:
-                a = src.candidate(lat, lon, "area", "area", f"{at}: {match}")
-                a["rank"] = src.ADDR_TYPE_AREA_RANK[at]
-                areas.append(a)
         if any(c["source"] == "arcgis_address" for c in cands):
             break
 
@@ -351,7 +323,6 @@ def collect_candidates(school, website_url):
         if at_centre(c):
             if not (c["source"] == "overture" and any(
                     o["source"] != "overture" and not at_centre(o) and _agree(o, c) for o in cands)):
-                areas.append(dict(c, kind="area", rank=2, label=f"{SOURCE_NAME[c['source']]} = จุดกลางตำบล/อำเภอ"))
                 continue
             c["at_centre"] = True   # it may vote, but the map takes another member of its group (Wells On Nut: OPEC)
         # Which khet/amphoe and khwaeng/tambon the point is in (OSM boundaries). Storable points only (the
@@ -361,10 +332,8 @@ def collect_candidates(school, website_url):
                              or (c.get("anchor_m") is not None and c["anchor_m"] <= tight)):
             c["amphoe_ok"], c["tambon_ok"] = src.admin_match(src.admin_area(c["lat"], c["lon"]), school)
         kept.append(c)
-    areas = [a for a in areas
-             if is_coords_in_province(a["lat"], a["lon"], prov) and (not anchor or _dist(anchor, a) <= loose)]
     # ArcGIS, Nominatim or the school's own site did not answer: its result is checked again next run
-    return {"anchor": anchor, "cands": kept, "areas": areas, "incomplete": src.take_failed() or site_failed}
+    return {"anchor": anchor, "cands": kept, "incomplete": src.take_failed() or site_failed}
 
 
 def find_shared_pins(collected, schools_by_code):
@@ -429,7 +398,7 @@ def find_shared_pins(collected, schools_by_code):
 
 def _agree(a, b):
     """Same campus: close enough, or one pin lies inside the other's OSM campus outline."""
-    limit = AGREE_CAMERA_M if "camera" in (a.get("pin"), b.get("pin")) else AGREE_M
+    limit = AGREE_M
     # An OSM campus polygon is represented by its centre; with the outline unknown,
     # allow for a big campus whose gate is 400+ m from that centre (ISB, Patana).
     if any(str(c.get("osm_id", "")).startswith(("w", "r")) and not c.get("bbox") for c in (a, b)):
@@ -542,7 +511,7 @@ def _result(chosen, precision, reason, cands, confirmed_by=(), anchor=None):
 def decide(school, info, shared, multi_campus_brands=frozenset()):
     """Turn a school's candidate pins into one coordinate and an honest precision label."""
     prov = clean_thai_addr(school.get("province"))
-    anchor, areas = info["anchor"], info["areas"]
+    anchor = info["anchor"]
     tight, loose = _radii(prov, anchor)
     area = _area_word(prov, anchor)
 
@@ -654,34 +623,24 @@ def decide(school, info, shared, multi_campus_brands=frozenset()):
     pool = [c for c in pool if _storable(c)]
     if not pool:
         return _no_point("ยังไม่พบพิกัดที่เก็บได้ในเขต/อำเภอที่จดทะเบียน — จะหาใหม่ทุกครั้งที่กดปักหมุด GPS", cands, anchor=anchor)
-    if pool:
-        c = pool[0]
-        name = SOURCE_NAME[c["source"]]
-        others = [o for o in cands if o is not c and FAMILY[o["source"]] != FAMILY[c["source"]]
-                  and FAMILY[o["source"]] != "address"]
-        if not _in_registered_area(c, anchor, tight) and c.get("anchor_m") is not None:
-            why = f"{name} อยู่ห่างจากจุดกลาง{area}ที่จดทะเบียน {c['anchor_m'] / 1000:.1f} กม."
-        elif others and not all(_agree(o, c) for o in others):
-            nearest = min((o for o in others if not _agree(o, c)), key=lambda o: _dist(o, c))
-            why = f"{name} ขัดกับ {SOURCE_NAME[nearest['source']]} (ห่างกัน {_dist(nearest, c) / 1000:.1f} กม.)"
-        elif others:
-            # The others agree, but cannot count: a shared OPEC pin, or a name/domain
-            # match too weak to prove identity.
-            names = sorted({SOURCE_NAME[o["source"]] + (" (หมุดใช้ร่วมกับโรงเรียนอื่น)" if o.get("shared") else "")
-                            for o in others})
-            why = f"{name} ตรงกับ {', '.join(names)} แต่ยังไม่นับเป็นหลักฐานอิสระ"
-        elif c.get("pin") == "camera":
-            why = f"{name}: จุดกลางกล้องของแผนที่ อาจคลาดจากหมุดจริงได้ ~300 ม."
-        else:
-            why = f"{name} ยังไม่มีแหล่งอื่นยืนยัน"
-        return _result(c, "Approximate", f"{why} (พิกัดประมาณการ)", cands, anchor=anchor)
-
-    if areas:
-        a = max(areas, key=lambda a: a.get("rank", 0))
-        return _result(a, "Approximate", f"ArcGIS {a['label'][:60]} (พิกัดประมาณการ)", cands, anchor=anchor)
-    if anchor:
-        return _result(anchor, "Approximate", f"จุดกลาง{area} {anchor['label'][:50]} (พิกัดประมาณการ)", cands, anchor=anchor)
-    return None
+    c = pool[0]
+    name = SOURCE_NAME[c["source"]]
+    others = [o for o in cands if o is not c and FAMILY[o["source"]] != FAMILY[c["source"]]
+              and FAMILY[o["source"]] != "address"]
+    if not _in_registered_area(c, anchor, tight) and c.get("anchor_m") is not None:
+        why = f"{name} อยู่ห่างจากจุดกลาง{area}ที่จดทะเบียน {c['anchor_m'] / 1000:.1f} กม."
+    elif others and not all(_agree(o, c) for o in others):
+        nearest = min((o for o in others if not _agree(o, c)), key=lambda o: _dist(o, c))
+        why = f"{name} ขัดกับ {SOURCE_NAME[nearest['source']]} (ห่างกัน {_dist(nearest, c) / 1000:.1f} กม.)"
+    elif others:
+        # The others agree, but cannot count: a shared OPEC pin, or a name/domain
+        # match too weak to prove identity.
+        names = sorted({SOURCE_NAME[o["source"]] + (" (หมุดใช้ร่วมกับโรงเรียนอื่น)" if o.get("shared") else "")
+                        for o in others})
+        why = f"{name} ตรงกับ {', '.join(names)} แต่ยังไม่นับเป็นหลักฐานอิสระ"
+    else:
+        why = f"{name} ยังไม่มีแหล่งอื่นยืนยัน"
+    return _result(c, "Approximate", f"{why} (พิกัดประมาณการ)", cands, anchor=anchor)
 
 
 def _apply(school, result):
@@ -790,24 +749,6 @@ def resolve_shared_points(schools):
     return downgraded
 
 
-def _backfill_opec_coordinates(schools):
-    """Recover raw OPEC pins that runs before opec_latitude existed overwrote."""
-    if all("opec_latitude" in s for s in schools if s.get("school_code")):
-        return
-    try:
-        from fetch_opec import fetch_opec_coordinates
-        coords = fetch_opec_coordinates()
-    except Exception as e:
-        print(f"[GPS] could not fetch OPEC coordinates: {e}")
-        return
-    for s in schools:
-        if "opec_latitude" in s:
-            continue
-        pt = coords.get(str(s.get("school_code") or "").strip())
-        # "" records that OPEC has no pin, so we do not ask again next run
-        s["opec_latitude"], s["opec_longitude"] = pt if pt else ("", "")
-
-
 def _registry():
     try:
         from fetch_official_websites import load_verified_registry
@@ -839,7 +780,6 @@ def enrich_all_school_gps(update_progress):
 
     update_progress(f"กำลังเตรียมแหล่งข้อมูลพิกัด ({total} แห่ง)", 0, total,
                     f"เริ่มตรวจพิกัด {total} แห่ง: OPEC, เว็บไซต์โรงเรียน, OpenStreetMap, ArcGIS")
-    _backfill_opec_coordinates(schools)
     registry = _registry()
     # Deciding without OSM or Overture would save weaker pins as final, and they are never re-checked
     if not src.load_osm_index() or not src.load_overture_index()["rows"]:
@@ -879,24 +819,19 @@ def enrich_all_school_gps(update_progress):
             update_progress(f"ตัดสินพิกัด ({i}/{total})", i, total,
                             f"[GPS: {i}/{total}] {s.get('school_name_th')}: ArcGIS/OpenStreetMap/เว็บโรงเรียนไม่ตอบ คงหมุดเดิมไว้")
             continue
-        result = decide(s, info, shared, multi) if info else None
-        if result and _keeps_old_pin(s, result):
+        result = decide(s, info, shared, multi)
+        if _keeps_old_pin(s, result):
             _mark_unverified(s)
             approx += 1
             msg = f"[GPS: {i}/{total}] {s.get('school_name_th')}: ไม่พบหลักฐานใหม่ คงหมุดเดิมเป็น Approximate"
-        elif result:
+        else:
             _apply(s, result)
+            if info["incomplete"]:
+                s.pop("gps_method", None)   # decided while a source was down: the next run checks it again
             exact += result["precision"] == "Exact"
             approx += result["precision"] == "Approximate"
             none += result["precision"] == "None"
             msg = f"[GPS: {i}/{total}] {s.get('school_name_th')} -> ({result['lat']}, {result['lon']}) [{result['precision']}] {result['source']}"
-        else:
-            _mark_unverified(s)
-            if s.get("latitude"):
-                approx += 1
-            else:
-                none += 1
-            msg = f"[GPS: {i}/{total}] ไม่พบพิกัดจากแหล่งใดเลย: {s.get('school_name_th')}"
         update_progress(f"ตัดสินพิกัด ({i}/{total})", i, total, msg)
 
     collided = resolve_shared_points(schools)

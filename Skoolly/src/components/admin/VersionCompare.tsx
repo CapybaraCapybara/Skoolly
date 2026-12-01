@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { getVersionCompare } from "@/api/adminApi";
 import type { VersionCompare as Compare, VersionDetail } from "@/types/admin";
+import { baht } from "@/lib/format";
 
 const SAFETY_LABELS: Record<string, string> = {
   security_guards: "รปภ. และระบบรักษาความปลอดภัย",
@@ -30,8 +31,6 @@ const SCHOOL_LABELS: Record<string, string> = {
   curriculums: "หลักสูตร",
   curriculums_confirmed_by: "ยืนยันหลักสูตรโดย",
 };
-
-const baht = (n: number) => n.toLocaleString("th-TH", { maximumFractionDigits: 0 });
 
 type Fee = VersionDetail["fees"][number];
 

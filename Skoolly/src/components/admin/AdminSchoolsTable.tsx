@@ -28,7 +28,7 @@ interface AdminSchoolsTableProps {
 }
 
 type StatusFilter = "open" | "closed";
-type StatFilter = "all" | "has_website" | "missing_en" | "missing_gps" | "provinces" | "missing_website";
+type StatFilter = "all" | "has_website" | "missing_en" | "missing_gps" | "missing_website";
 export type SortOption =
   | "code_asc"
   | "code_desc"
@@ -62,11 +62,11 @@ export function AdminSchoolsTable({
   // Provinces list
   const provincesList = useMemo(() => {
     const set = new Set<string>();
-    schools.forEach((s) => {
+    baseSchools.forEach((s) => {
       if (s.province) set.add(s.province.trim());
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b, "th"));
-  }, [schools]);
+  }, [baseSchools]);
 
   // Quick stat counts
   const statCounts = useMemo(() => {
@@ -75,7 +75,7 @@ export function AdminSchoolsTable({
     let missingEn = 0;
     let missingGps = 0;
 
-    schools.forEach((s) => {
+    baseSchools.forEach((s) => {
       if (s.website && s.website.trim()) hasWeb++;
       else missingWeb++;
 
@@ -84,14 +84,14 @@ export function AdminSchoolsTable({
     });
 
     return {
-      all: schools.length,
+      all: baseSchools.length,
       hasWebsite: hasWeb,
       missingEn,
       missingGps,
       provinces: provincesList.length,
       missingWebsite: missingWeb,
     };
-  }, [schools, provincesList]);
+  }, [baseSchools, provincesList]);
 
   // Filter, Search, and Sort logic
   const filteredSchools = useMemo(() => {
@@ -177,7 +177,6 @@ export function AdminSchoolsTable({
     has_website: "มีเว็บไซต์แล้ว",
     missing_en: "ยังไม่มีชื่อภาษาอังกฤษ",
     missing_gps: "ยังไม่มีพิกัด GPS ระดับอาคาร",
-    provinces: "จัดเรียงตามจังหวัด",
     missing_website: "ยังไม่มีเว็บไซต์",
   };
 
@@ -185,9 +184,10 @@ export function AdminSchoolsTable({
     <div className="space-y-6">
       {/* 6 Clickable Stat Filter Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
-        <div
+        <button
+          type="button"
           onClick={() => setActiveStatFilter("all")}
-          className={`p-4 rounded-2xl border cursor-pointer transition-all shadow-[0_1px_3px_rgba(28,25,23,0.03)] ${
+          className={`w-full text-left p-4 rounded-2xl border cursor-pointer transition-all shadow-[0_1px_3px_rgba(28,25,23,0.03)] ${
             activeStatFilter === "all"
               ? "bg-[#faf7f2] border-warm-bronze ring-2 ring-warm-bronze/30 shadow-sm"
               : "bg-white border-[#e2d8c7] hover:border-warm-bronze hover:shadow-xs"
@@ -209,11 +209,12 @@ export function AdminSchoolsTable({
           <div className="text-xs font-medium text-[#78716c] truncate">
             โรงเรียนทั้งหมด
           </div>
-        </div>
+        </button>
 
-        <div
+        <button
+          type="button"
           onClick={() => setActiveStatFilter("has_website")}
-          className={`p-4 rounded-2xl border cursor-pointer transition-all shadow-[0_1px_3px_rgba(28,25,23,0.03)] ${
+          className={`w-full text-left p-4 rounded-2xl border cursor-pointer transition-all shadow-[0_1px_3px_rgba(28,25,23,0.03)] ${
             activeStatFilter === "has_website"
               ? "bg-teal-50/70 border-teal-600 ring-2 ring-teal-600/30 shadow-sm"
               : "bg-white border-[#e2d8c7] hover:border-teal-600 hover:shadow-xs"
@@ -235,11 +236,12 @@ export function AdminSchoolsTable({
           <div className="text-xs font-medium text-[#78716c] truncate">
             มี Website แล้ว
           </div>
-        </div>
+        </button>
 
-        <div
+        <button
+          type="button"
           onClick={() => setActiveStatFilter("missing_en")}
-          className={`p-4 rounded-2xl border cursor-pointer transition-all shadow-[0_1px_3px_rgba(28,25,23,0.03)] ${
+          className={`w-full text-left p-4 rounded-2xl border cursor-pointer transition-all shadow-[0_1px_3px_rgba(28,25,23,0.03)] ${
             activeStatFilter === "missing_en"
               ? "bg-amber-50/70 border-amber-600 ring-2 ring-amber-600/30 shadow-sm"
               : "bg-white border-[#e2d8c7] hover:border-amber-600 hover:shadow-xs"
@@ -261,11 +263,12 @@ export function AdminSchoolsTable({
           <div className="text-xs font-medium text-[#78716c] truncate">
             ไม่มีชื่อ EN
           </div>
-        </div>
+        </button>
 
-        <div
+        <button
+          type="button"
           onClick={() => setActiveStatFilter("missing_gps")}
-          className={`p-4 rounded-2xl border cursor-pointer transition-all shadow-[0_1px_3px_rgba(28,25,23,0.03)] ${
+          className={`w-full text-left p-4 rounded-2xl border cursor-pointer transition-all shadow-[0_1px_3px_rgba(28,25,23,0.03)] ${
             activeStatFilter === "missing_gps"
               ? "bg-rose-50/70 border-rose-600 ring-2 ring-rose-600/30 shadow-sm"
               : "bg-white border-[#e2d8c7] hover:border-rose-600 hover:shadow-xs"
@@ -287,11 +290,12 @@ export function AdminSchoolsTable({
           <div className="text-xs font-medium text-[#78716c] truncate">
             ไม่มี/GPS ประมาณการ
           </div>
-        </div>
+        </button>
 
-        <div
+        <button
+          type="button"
           onClick={() => setSelectedProvince("ALL")}
-          className="p-4 rounded-2xl bg-white border border-[#e2d8c7] hover:border-[#456ca6] hover:shadow-xs transition-all cursor-pointer shadow-[0_1px_3px_rgba(28,25,23,0.03)]"
+          className="w-full text-left p-4 rounded-2xl bg-white border border-[#e2d8c7] hover:border-[#456ca6] hover:shadow-xs transition-all cursor-pointer shadow-[0_1px_3px_rgba(28,25,23,0.03)]"
         >
           <div className="flex items-center justify-between mb-2">
             <MapPin className="w-4 h-4 text-[#456ca6]" />
@@ -305,11 +309,12 @@ export function AdminSchoolsTable({
           <div className="text-xs text-[#78716c] font-medium truncate">
             ครอบคลุมทั่วประเทศ
           </div>
-        </div>
+        </button>
 
-        <div
+        <button
+          type="button"
           onClick={() => setActiveStatFilter("missing_website")}
-          className={`p-4 rounded-2xl border cursor-pointer transition-all shadow-[0_1px_3px_rgba(28,25,23,0.03)] ${
+          className={`w-full text-left p-4 rounded-2xl border cursor-pointer transition-all shadow-[0_1px_3px_rgba(28,25,23,0.03)] ${
             activeStatFilter === "missing_website"
               ? "bg-rose-50/70 border-rose-600 ring-2 ring-rose-600/30 shadow-sm"
               : "bg-white border-[#e2d8c7] hover:border-rose-600 hover:shadow-xs"
@@ -331,7 +336,7 @@ export function AdminSchoolsTable({
           <div className="text-xs text-[#78716c] font-medium truncate">
             ยังไม่มี Website
           </div>
-        </div>
+        </button>
       </div>
 
       {/* Active Filter Indicator */}
@@ -376,7 +381,7 @@ export function AdminSchoolsTable({
               onChange={(e) => setSelectedProvince(e.target.value)}
               className="w-full px-3 py-2.5 rounded-xl border border-[#dcd1bf] bg-white text-xs text-warm-charcoal focus:outline-none focus:ring-2 focus:ring-warm-bronze/30 focus:border-warm-bronze"
             >
-              <option value="ALL">ทุกจังหวัด ({schools.length})</option>
+              <option value="ALL">ทุกจังหวัด ({baseSchools.length})</option>
               {provincesList.map((p) => (
                 <option key={p} value={p}>
                   {p}
@@ -622,7 +627,7 @@ export function AdminSchoolsTable({
               <option value={50}>50 รายการ</option>
               <option value={100}>100 รายการ</option>
               <option value={200}>200 รายการ</option>
-              <option value={1000}>แสดงทั้งหมด ({schools.length} โรงเรียน)</option>
+              <option value={1000}>แสดงทั้งหมด ({baseSchools.length} โรงเรียน)</option>
             </select>
             <span>
               หน้า <strong>{currentPage}</strong> จาก {totalPages}

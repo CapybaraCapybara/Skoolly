@@ -23,6 +23,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { formatBackendTime } from "@/lib/format";
 import { BrandLogo, HeaderShell, NAV_PILL_CLASS } from "@/components/layout/HeaderShell";
 import type { OpecSchoolRecord, ScraperProgressState, PendingVersionRecord } from "@/types/admin";
 import { getSupabaseSchools } from "@/api/schoolsApi";
@@ -77,9 +78,14 @@ export function AdminPage({
   const [loading, setLoading] = useState<boolean>(true);
   const [progress, setProgress] = useState<ScraperProgressState | null>(null);
   const scrapingSchoolCodeRef = useRef<string | null>(null);
+  // Drafts already waiting when that scrape started, so only the draft it wrote opens
+  const draftsBeforeScrapeRef = useRef<Set<string>>(new Set());
+  // Last poll saw a job running; the lists reload only when that job ends
+  const wasRunningRef = useRef(false);
 
   // Modals state
-  const [selectedSchool, setSelectedSchool] = useState<OpecSchoolRecord | null>(null);
+  // A code, not the record: the modal then shows the reloaded record after an action inside it
+  const [selectedSchoolCode, setSelectedSchoolCode] = useState<string | null>(null);
   const [editingWebsiteSchool, setEditingWebsiteSchool] = useState<OpecSchoolRecord | null>(null);
   const [drillDown, setDrillDown] = useState<{
     isOpen: boolean;
@@ -143,8 +149,7 @@ export function AdminPage({
     try {
       const res = await getSupabaseSchools({ limit: 1000, includeClosed: true });
       // Map Supabase rows to OpecSchoolRecord format
-      const mapped: OpecSchoolRecord[] = (res.schools as any[]).map((s, idx) => ({
-        no: idx + 1,
+      const mapped: OpecSchoolRecord[] = (res.schools as any[]).map((s) => ({
         school_code: s.school_code || s.opec_school_code || String(s.school_id || ""),
         school_name_th: s.school_name_th || s.name_th || "",
         school_name_en: s.school_name_en || s.name_en || "",
@@ -153,7 +158,7 @@ export function AdminPage({
         subdistrict: s.subdistrict || "",
         address: s.address || "",
         website: s.website || s.official_website_url || "",
-        website_source: s.website_source || "Supabase DB",
+        website_source: s.website_source || "",
         opec_profile_url: s.opec_profile_url || "",
         telephone: s.telephone || s.official_phone || "",
         mobile: s.mobile || s.official_mobile || "",
@@ -163,7 +168,7 @@ export function AdminPage({
         youtube: s.youtube || s.youtube_url || "",
         latitude: s.latitude ?? undefined,
         longitude: s.longitude ?? undefined,
-        gps_source: s.gps_source || "Supabase PostGIS",
+        gps_source: s.gps_source || "",
         // A coordinate nobody has verified is not "Exact"
         gps_precision: s.gps_precision || (s.latitude ? "Approximate" : "None"),
         levels_offered: s.levels_offered || [],
@@ -175,7 +180,6 @@ export function AdminPage({
         director_name: s.director_name || "",
         manager_name: s.manager_name || "",
         tuition_min_thb: s.pub_tuition_min_thb ?? null,
-        school_logo_url: s.school_logo_url || s.logo_url || "",
         is_isat_member: Boolean(s.is_isat_member),
         is_boarding: Boolean(s.is_boarding),
         year_established: s.year_established || undefined,
@@ -209,13 +213,15 @@ export function AdminPage({
       if (!isMountedRef.current) return;
       setProgress(state);
 
+      const wasRunning = wasRunningRef.current;
+      wasRunningRef.current = Boolean(state?.is_running);
       if (state?.is_running) {
         rescheduled = true;
         pollTimerRef.current = window.setTimeout(() => {
           isPollingRef.current = false;
           pollProgress();
         }, 1200);
-      } else {
+      } else if (wasRunning) {
         await loadSchoolsData();
         const freshVers = await getPendingVersions().catch(() => []);
         setPendingVersions(freshVers);
@@ -224,7 +230,9 @@ export function AdminPage({
           const targetCode = scrapingSchoolCodeRef.current;
           scrapingSchoolCodeRef.current = null;
           const match = freshVers.find(
-            (v) => v.opec_school_code === targetCode || v.school_id === targetCode
+            (v) =>
+              (v.opec_school_code === targetCode || v.school_id === targetCode) &&
+              !draftsBeforeScrapeRef.current.has(v.version_id)
           );
           if (match) {
             setReviewingVersion(match);
@@ -240,25 +248,6 @@ export function AdminPage({
       if (!rescheduled) isPollingRef.current = false;
     }
   }, [loadSchoolsData, showToast]);
-
-  // Start polling immediately when a scrape is initiated
-  const startPolling = useCallback(() => {
-    if (pollTimerRef.current !== null) {
-      window.clearTimeout(pollTimerRef.current);
-      pollTimerRef.current = null;
-    }
-    isPollingRef.current = false;
-    setProgress((prev) => ({
-      is_running: true,
-      task: prev?.task || "กำลังเริ่มกระบวนการ Scrape...",
-      current: prev?.current || 0,
-      total: prev?.total || 100,
-      percent: prev?.percent || 0,
-      log: prev?.log || "กำลังเชื่อมต่อเพื่อดึงข้อมูล...",
-      logs: prev?.logs || [],
-    }));
-    pollProgress();
-  }, [pollProgress]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -318,16 +307,18 @@ export function AdminPage({
     }
   };
 
-  // Handle Reject Version
-  const handleRejectVersion = async (versionId: string, reason?: string) => {
+  // Handle Reject Version; false keeps the reject dialog open with the typed reason
+  const handleRejectVersion = async (versionId: string, reason?: string): Promise<boolean> => {
     setIsVersionActionLoading(true);
     try {
       await rejectVersion(versionId, reason);
       showToast("ปฏิเสธเวอร์ชันนี้แล้ว");
       setReviewingVersion(null);
       await loadPendingVersions();
+      return true;
     } catch (err: any) {
       showToast(`ปฏิเสธไม่สำเร็จ: ${err.message || "เกิดข้อผิดพลาด"}`);
+      return false;
     } finally {
       setIsVersionActionLoading(false);
     }
@@ -340,7 +331,7 @@ export function AdminPage({
       return;
     }
     setActionLoading(true);
-    scrapingSchoolCodeRef.current = school.school_code;
+    const draftsBefore = new Set(pendingVersions.map((v) => v.version_id));
     try {
       showToast(`กำลังเริ่ม scrape ค่าเทอมและข้อมูลของ ${school.school_name_th}`);
       await scrapeSchoolTuition(
@@ -348,11 +339,13 @@ export function AdminPage({
         school.school_name_en || school.school_name_th,
         school.website
       );
+      // set only once the server accepted: a click refused as busy must not take over the running scrape
+      scrapingSchoolCodeRef.current = school.school_code;
+      draftsBeforeScrapeRef.current = draftsBefore;
       showToast("เริ่ม scrape แล้ว ระบบจะเปิดหน้าต่างตรวจสอบความแตกต่างเมื่อเสร็จสิ้น");
       pollProgress();
       await loadPendingVersions();
     } catch (err: any) {
-      scrapingSchoolCodeRef.current = null;
       showToast(`Scrape ค่าเทอมไม่สำเร็จ: ${err.message || "เกิดข้อผิดพลาด"}`);
     } finally {
       setActionLoading(false);
@@ -428,10 +421,10 @@ export function AdminPage({
 
   const handleSaveWebsite = async (schoolCode: string, newWebsite: string): Promise<boolean> => {
     try {
-      const shown = schools.find((s) => s.school_code === schoolCode);
+      const shown = [...schools, ...closedSchools].find((s) => s.school_code === schoolCode);
       const versionId = await updateSchoolWebsite(schoolCode, newWebsite, shown?.current_published_version_id);
       if (versionId) {
-        setSchools((prev) =>
+        const withSaved = (prev: OpecSchoolRecord[]) =>
           prev.map((s) =>
             s.school_code === schoolCode
               ? {
@@ -442,8 +435,9 @@ export function AdminPage({
                   current_published_version_id: versionId,
                 }
               : s
-          )
-        );
+          );
+        setSchools(withSaved);
+        setClosedSchools(withSaved);
         showToast("บันทึกเว็บไซต์แล้ว");
         return true;
       }
@@ -606,6 +600,8 @@ export function AdminPage({
   };
 
   const isRunning = Boolean(progress?.is_running);
+  const selectedSchool =
+    [...schools, ...closedSchools].find((s) => s.school_code === selectedSchoolCode) ?? null;
 
   // Open schools OPEC has stopped listing: shown to parents until an admin closes them
   const opecMissing = schools.filter((s) => s.opec_missing_since);
@@ -940,7 +936,7 @@ export function AdminPage({
                 <AdminSchoolsTable
                   schools={schools}
                   closedSchools={closedSchools}
-                  onSelectSchool={(s) => setSelectedSchool(s)}
+                  onSelectSchool={(s) => setSelectedSchoolCode(s.school_code)}
                   onRefresh={loadSchoolsData}
                   onScrapeSchool={handleScrapeSchool}
                 />
@@ -1013,12 +1009,7 @@ export function AdminPage({
                                 <div>
                                   <span className={review.label}>หายตั้งแต่: </span>
                                   <strong className="text-rose-700 font-bold">
-                                    {new Date(s.opec_missing_since as string).toLocaleDateString("th-TH", {
-                                      timeZone: "Asia/Bangkok",
-                                      day: "numeric",
-                                      month: "short",
-                                      year: "numeric",
-                                    })}
+                                    {formatBackendTime(s.opec_missing_since)}
                                   </strong>
                                 </div>
                                 <span className="text-warm-accent">•</span>
@@ -1042,7 +1033,7 @@ export function AdminPage({
                                 <ExternalLink className="w-4 h-4" />
                               </a>
                             )}
-                            <button type="button" onClick={() => setSelectedSchool(s)} className={review.btnNavy}>
+                            <button type="button" onClick={() => setSelectedSchoolCode(s.school_code)} className={review.btnNavy}>
                               <Eye className="w-4 h-4 text-warm-bronze" />
                               <span>ตรวจข้อมูลและปิดโรงเรียน</span>
                             </button>
@@ -1255,7 +1246,7 @@ export function AdminPage({
                     loadPendingVersions();
                   }}
                   onShowToast={showToast}
-                  onStartScraping={startPolling}
+                  onStartScraping={pollProgress}
                 />
               )}
 
@@ -1290,9 +1281,9 @@ export function AdminPage({
       {/* Modals */}
       <AdminSchoolDetailModal
         school={selectedSchool}
-        onClose={() => setSelectedSchool(null)}
+        onClose={() => setSelectedSchoolCode(null)}
         onEditWebsite={(s) => {
-          setSelectedSchool(null);
+          setSelectedSchoolCode(null);
           setEditingWebsiteSchool(s);
         }}
         onResolveSchoolWebsite={handleResolveSingleWebsite}
@@ -1305,33 +1296,39 @@ export function AdminPage({
             throw err; // keeps the confirm dialog open
           }
           showToast(`${closed ? "ปิดโรงเรียนแล้ว" : "เปิดโรงเรียนคืนแล้ว"}: ${s.school_name_th || s.school_name_en}`);
-          setSelectedSchool(null);
+          setSelectedSchoolCode(null);
           loadSchoolsData();
         }}
         onVersionRestored={(s, n) => {
           showToast(`ย้อนกลับไปใช้ฉบับ ${n} แล้ว: ${s.school_name_th || s.school_name_en}`);
-          setSelectedSchool(null);
+          setSelectedSchoolCode(null);
           loadSchoolsData();
         }}
       />
 
       <VersionApprovalModal
+        key={reviewingVersion?.version_id}
         version={reviewingVersion}
         onClose={() => setReviewingVersion(null)}
         onApprove={handleApproveVersion}
-        onReject={handleRejectVersion}
+        onReject={() => {
+          setRejectReason("");
+          setRejectingVersion(reviewingVersion);
+        }}
         onApproveAll={async () => setIsApproveAllOpen(true)}
         totalPendingCount={pendingVersions.length}
         isActionLoading={isVersionActionLoading}
       />
 
       <AdminEditWebsiteModal
+        key={editingWebsiteSchool?.school_code}
         school={editingWebsiteSchool}
         onClose={() => setEditingWebsiteSchool(null)}
         onSave={handleSaveWebsite}
       />
 
       <AdminDrillDownModal
+        key={drillDown.isOpen ? drillDown.title : ""}
         isOpen={drillDown.isOpen}
         title={drillDown.title}
         subtitle={drillDown.subtitle}
@@ -1339,7 +1336,7 @@ export function AdminPage({
         onClose={() => setDrillDown((prev) => ({ ...prev, isOpen: false }))}
         onSelectSchool={(s) => {
           setDrillDown((prev) => ({ ...prev, isOpen: false }));
-          setSelectedSchool(s);
+          setSelectedSchoolCode(s.school_code);
         }}
       />
 
@@ -1349,8 +1346,9 @@ export function AdminPage({
         onClose={() => setRejectingVersion(null)}
         onConfirm={async () => {
           if (!rejectingVersion) return;
-          await handleRejectVersion(rejectingVersion.version_id, rejectReason.trim() || undefined);
-          setRejectingVersion(null);
+          if (await handleRejectVersion(rejectingVersion.version_id, rejectReason.trim() || undefined)) {
+            setRejectingVersion(null);
+          }
         }}
         title="ปฏิเสธร่างนี้?"
         description="ร่างจะออกจากคิวรอตรวจ หน้าเว็บยังแสดงข้อมูลฉบับที่ใช้อยู่ตามเดิม"

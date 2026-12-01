@@ -6,6 +6,8 @@
  * Safety details awaiting admin review are never returned.
  */
 
+import { formatBackendTime } from "@/lib/format";
+
 export interface SchoolSafetyDetail {
   security_guards: boolean | null;
   cctv_monitoring: boolean | null;
@@ -46,13 +48,9 @@ export const DATA_SOURCE_PARTS: { key: DataSourceKey; label: string; when: strin
   { key: "location", label: "ที่ตั้ง", when: "ตรวจเมื่อ" },
 ];
 
-/** "13 ก.ย. 2569" in Bangkok time; pipeline times are stored as Bangkok local time without a zone */
+/** "13 ก.ย. 2569" in Bangkok time */
 export function formatThaiDate(value?: string | null): string | null {
-  if (!value) return null;
-  const iso = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(value) ? `${value.replace(" ", "T")}+07:00` : value;
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return null;
-  return d.toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Bangkok" });
+  return formatBackendTime(value);
 }
 
 export interface SchoolSources {

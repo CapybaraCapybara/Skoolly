@@ -1,14 +1,14 @@
 import { ArrowRight } from 'lucide-react';
 
 interface HeroProps {
-  eyebrow?: string;
-  headingPrefix?: string;
-  headingHighlight?: string;
-  headingSuffix?: string;
-  description?: string;
-  primaryCtaLabel?: string;
-  primaryCtaHref?: string;
-  backgroundImage?: string;
+  eyebrow: string;
+  headingPrefix: string;
+  headingHighlight: string;
+  headingSuffix: string;
+  description: string;
+  primaryCtaLabel: string;
+  primaryCtaHref: string;
+  backgroundImage: string;
   /** ตัวเลขใต้ Hero คำนวณจากข้อมูลจริงโดยหน้าที่เรียกใช้ ถ้าไม่ส่งมาจะไม่แสดงส่วนนี้ */
   stats?: HeroStat[];
 }
@@ -18,15 +18,15 @@ export interface HeroStat {
   label: string;
 }
 
-export function Hero({
-  eyebrow = 'โรงเรียนนานาชาติในประเทศไทย',
-  headingPrefix = 'ค้นหาโรงเรียน',
-  headingHighlight = 'นานาชาติ',
-  headingSuffix = 'สำหรับลูก',
-  description = 'เทียบค่าเทอม หลักสูตร และที่ตั้ง ของโรงเรียนนานาชาติที่ได้รับอนุญาตจาก สช.',
-  primaryCtaLabel = 'ค้นหาโรงเรียน',
-  primaryCtaHref = '#schools',
-  backgroundImage = 'https://images.unsplash.com/photo-1541829070764-84a7d30dd3f3?w=1000&h=800&fit=crop&auto=format',
+function Hero({
+  eyebrow,
+  headingPrefix,
+  headingHighlight,
+  headingSuffix,
+  description,
+  primaryCtaLabel,
+  primaryCtaHref,
+  backgroundImage,
   stats = [],
 }: HeroProps) {
   return (

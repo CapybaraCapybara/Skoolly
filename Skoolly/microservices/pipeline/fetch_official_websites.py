@@ -165,8 +165,7 @@ def check_dns(host):
         dns_cache[host] = res
         return res
     except Exception:
-        dns_cache[host] = False
-        return False
+        return False   # not cached: a lookup that failed during a network blip is tried again
 
 
 def _html_text(html):
@@ -291,11 +290,7 @@ def _overture_sites(s):
 
 def generate_algorithmic_candidates(s):
     """Builds candidate domains from the school's own name."""
-    if isinstance(s, dict):
-        name_en = (s.get("school_name_en") or "").strip()
-    else:
-        name_en = str(s).strip()
-
+    name_en = (s.get("school_name_en") or "").strip()
     name_en = re.sub(r'[ะ-ฺ็-๎​-‏]', '', name_en).strip()
     clean_en = re.sub(r'[\(\)\[\],\'\"\-\./\\:]+', ' ', name_en).strip()
     words = [w.lower() for w in clean_en.split() if w]

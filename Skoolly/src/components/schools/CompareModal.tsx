@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { School } from "@/types";
 import { MAX_COMPARE } from "@/constants";
 import { curriculumLabel, languageLabel, schoolNames } from "@/lib/labels";
@@ -24,6 +25,14 @@ export function CompareModal({
 }: CompareModalProps) {
   const selectedSchools = schools.filter((s) => compareIds.includes(s.id));
 
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
   return (
     <div
       className="fixed inset-0 z-[2000] flex items-center justify-center p-3 sm:p-6 bg-warm-charcoal/60"
@@ -47,6 +56,7 @@ export function CompareModal({
           </div>
           <button
             onClick={onClose}
+            aria-label="ปิด"
             className="w-8 h-8 rounded-full flex items-center justify-center text-warm-charcoal/60 hover:text-warm-charcoal hover:bg-warm-accent/50 transition-colors"
           >
             ✕
@@ -80,6 +90,7 @@ export function CompareModal({
                       onClick={() => onRemove(s.id)}
                       className="absolute top-2 right-2 z-10 w-6 h-6 rounded-full bg-black/60 text-white hover:bg-rose-600 flex items-center justify-center text-xs transition-colors"
                       title="เอาออก"
+                      aria-label="เอาออก"
                     >
                       ✕
                     </button>
@@ -183,19 +194,6 @@ export function CompareModal({
                     className="py-3 border-t border-warm-accent/40 text-xs text-warm-charcoal/80 flex items-center gap-1"
                   >
                     <span>{s.location}</span>
-                  </div>
-                ))}
-
-                {/* Row: distance */}
-                <div className="py-3 font-semibold text-xs text-warm-charcoal/70 border-t border-warm-accent/40 flex items-center">
-                  ระยะทาง
-                </div>
-                {selectedSchools.map((s) => (
-                  <div
-                    key={`dist-${s.id}`}
-                    className="py-3 border-t border-warm-accent/40 text-xs text-warm-charcoal/80"
-                  >
-                    {s.distance > 0 ? `${s.distance} กม. จากสุขุมวิท` : "ไม่มีข้อมูล"}
                   </div>
                 ))}
 

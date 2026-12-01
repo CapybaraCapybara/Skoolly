@@ -39,7 +39,9 @@ def post_json(url: str, data: Dict[str, Any], timeout: float = STEP_TIMEOUT_S):
             err_body = json.loads(e.read().decode('utf-8'))
         except Exception:
             err_body = {"error": e.reason}
-        return e.code, {"status": "failed", "error": err_body}
+        # a FastAPI HTTPException answers {"detail": "..."}: pass on the text, not the dict
+        detail = err_body.get("detail", err_body) if isinstance(err_body, dict) else err_body
+        return e.code, {"status": "failed", "error": detail}
     except Exception as e:
         # 504: the service took longer than `timeout` (school_scrape_log status 'timeout')
         return (504 if _timed_out(e) else 500), {"status": "failed", "error": str(e)}
@@ -62,6 +64,7 @@ def orchestrate_scrape_school(req: SagaRequest):
         log_step(step_name, "started")
         code, resp = post_json(url, {"saga_id": saga_id})
         log_step(step_name, "completed" if code == 200 else "failed", resp)
+        return code == 200
 
     # ----------------------------------------------------
     # STEP 1: SCRAPE
@@ -141,12 +144,13 @@ def orchestrate_scrape_school(req: SagaRequest):
         log_step("DB_EXECUTE", "failed", db_resp)
 
         # Compensate: delete the draft if it was saved after all (e.g. the reply timed out), then the scraper
-        compensate("DB_COMPENSATE", "http://127.0.0.1:8003/compensate")
+        db_undone = compensate("DB_COMPENSATE", "http://127.0.0.1:8003/compensate")
         compensate("SCRAPER_COMPENSATE", "http://127.0.0.1:8001/compensate")
 
         return {
             "status": "saga_failed",
             "failed_at": "database",
+            "compensated": db_undone,
             "steps": saga_steps,
             "error": db_resp.get("error") or db_resp.get("detail") or "DB service failed to save"
         }

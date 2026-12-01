@@ -12,7 +12,7 @@ from typing import Any
 
 # Bare name like every other pipeline module: importing it as pipeline.supabase_sync as well
 # would load supabase_sync twice.
-from supabase_sync import db_connect, dict_row, HAS_WEB_DATA
+from supabase_sync import db_connect, dict_row, HAS_WEB_DATA, _version_safety
 from grade_years import year_rows
 
 
@@ -52,13 +52,14 @@ def fetch_published_fees(dsn: str | None = None) -> list[dict[str, Any]]:
                        f.grade_label, f.level_code, f.annual_thb, f.semester_thb,
                        f.academic_year, f.notes,
                        -- where the row sits on the school's own page, which lists grades youngest first
-                       (SELECT min(e.i) FROM jsonb_array_elements(v.data_snapshot->'tuition_by_grade')
+                       (SELECT min(e.i) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(v.data_snapshot->'tuition_by_grade') = 'array'
+                                                                       THEN v.data_snapshot->'tuition_by_grade' ELSE '[]' END)
                                              WITH ORDINALITY e(item, i)
                          WHERE e.item->>'grade_level' = f.grade_label) AS page_pos
                 FROM school_data.version_fees f
                 JOIN school_data.schools s ON s.current_published_version_id = f.version_id
                 JOIN school_data.school_versions v ON v.version_id = f.version_id
-                WHERE s.status <> 'archived' AND f.annual_thb IS NOT NULL
+                WHERE s.status <> 'archived' AND f.annual_thb > 0   -- same rows as the site's range (_read_model)
                 ORDER BY s.name_en NULLS LAST, s.name_th, page_pos
             """)
             for row in cur.fetchall():
@@ -68,7 +69,7 @@ def fetch_published_fees(dsn: str | None = None) -> list[dict[str, Any]]:
                     "school_name": _display_name(row["name_en"], row["name_th"]),
                     "homepage_url": row["official_website_url"] or "",
                     "page_scraped": row["scraped_page_url"] or "",
-                    "curriculum": ", ".join(c.replace("_", " ").title() for c in row["curriculums"] or []),
+                    "curriculum": ", ".join(row["curriculums"] or []),
                     "curriculum_codes": row["curriculums"] or [],
                     "status": "ok",
                     "tuition_found": True,
@@ -152,15 +153,8 @@ def fetch_school_sources(opec_code: str, dsn: str | None = None) -> dict[str, An
             if not row:
                 return None
 
-            safety = None
-            if row["current_published_version_id"]:
-                cur.execute("""
-                    SELECT security_guards, cctv_monitoring, nurse_medical_clinic, child_safeguarding_policy,
-                           air_quality_pm25_protocol, visitor_access_control, highlights, policy_summary, policy_url
-                    FROM school_data.version_safety
-                    WHERE version_id = %s
-                """, (row["current_published_version_id"],))
-                safety = cur.fetchone()
+            vid = row["current_published_version_id"]
+            safety = _version_safety(cur, [vid]).get(str(vid)) if vid else None
 
     website = None
     signature_programs = None

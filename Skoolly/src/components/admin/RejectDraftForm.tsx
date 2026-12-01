@@ -1,5 +1,6 @@
 import { ExternalLink } from "lucide-react";
 import type { PendingVersionRecord } from "@/types/admin";
+import { baht, DATE_TIME, formatBackendTime } from "@/lib/format";
 
 // Reasons admins give most; one click fills the box, which stays editable
 const QUICK_REASONS = [
@@ -8,15 +9,6 @@ const QUICK_REASONS = [
   "อ่านผิดหน้าหรือผิดโรงเรียน",
   "ข้อมูลไม่ครบ",
 ];
-
-const baht = (n: number) => n.toLocaleString("th-TH", { maximumFractionDigits: 0 });
-
-function when(iso?: string): string {
-  if (!iso) return "";
-  return new Date(iso).toLocaleString("th-TH", {
-    day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok",
-  });
-}
 
 /** The draft being rejected and the reason, inside the reject dialog (AdminPage) */
 export function RejectDraftForm({
@@ -55,7 +47,7 @@ export function RejectDraftForm({
           {confidence !== null && <span>ความมั่นใจ {confidence}%</span>}
         </div>
         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#a8a29e]">
-          {version.submitted_at && <span>เก็บเมื่อ {when(version.submitted_at)}</span>}
+          {version.submitted_at && <span>เก็บเมื่อ {formatBackendTime(version.submitted_at, DATE_TIME)}</span>}
           {version.scraped_page_url && (
             <a
               href={version.scraped_page_url}

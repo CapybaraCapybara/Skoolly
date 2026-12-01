@@ -4,7 +4,6 @@ export type View =
   | "forum"
   | "calculator"
   | "admin"
-  | "supabase-admin"
   | "favorites"
   | "login"
   | { type: "school"; id: number }
@@ -24,23 +23,16 @@ export interface School {
   /** Levels from OPEC: ก่อนอนุบาล, อนุบาล, ประถมศึกษา, มัธยมศึกษาตอนต้น, มัธยมศึกษาตอนปลาย */
   levels?: string[];
   tuitionStart: number;
-  tuitionMax?: number | null;
   distance: number;
   language: string;
   grades: string;
-  image: string;
-  /** Kept as data only; the UI shows `initials` instead of school logos */
-  logoUrl?: string | null;
   /** Auto-generated from the raw English name (keeps acronyms like NIST) */
   initials: string;
   badge?: string | null;
-  lastUpdated?: string;
   studentCount?: number | null;
   teacherCount?: number | null;
   isBoarding?: boolean | null;
   isIsatMember?: boolean | null;
-  websiteUrl?: string | null;
-  phone?: string | null;
   coords?: SchoolCoords;
 }
 
@@ -58,16 +50,7 @@ export interface SchoolFee {
 }
 
 export interface SchoolSafety {
-  securityGuards?: string;
-  cctv?: string;
-  medicalNurse?: string;
   safeguardingPolicy?: string;
-  airQualityPM25?: string;
-  visitorControl?: string;
-  emergencyDrill?: string;
-  summary?: string;
-  highlights?: string[];
-  policyUrl?: string;
 }
 
 export interface SchoolDetail {
@@ -76,24 +59,17 @@ export interface SchoolDetail {
   teacherCount?: number | null;
   studentTeacherRatio?: string | null;
   levelRange?: string | null;
-  levelsOffered?: string[];
   curriculums?: string[];
   isBoarding?: boolean | null;
   isIsatMember?: boolean | null;
   officialPhone?: string | null;
-  facebookUrl?: string | null;
   address?: string | null;
-  district?: string | null;
-  subdistrict?: string | null;
-  province?: string | null;
   accreditation: string[];
   website: string;
   about: string;
   fees: SchoolFee[];
-  facilities: string[];
   safety?: SchoolSafety;
   lastUpdated?: string;
-  logoUrl?: string | null;
   schoolCode?: string | null;
 }
 

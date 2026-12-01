@@ -1,8 +1,6 @@
 import { useState, useEffect } from "react";
-import type { Post, School, SchoolDetail } from "@/types";
+import type { School, SchoolDetail } from "@/types";
 import { getSchoolDetail } from "@/api/schoolsApi";
-import { getForum } from "@/api/forumApi";
-import { PostCard } from "@/components/forum/PostCard";
 import {
   DATA_SOURCE_PARTS,
   formatThaiDate,
@@ -11,6 +9,7 @@ import {
   type SchoolSources,
 } from "@/api/sourcesApi";
 import { SchoolMonogram } from "@/components/schools/SchoolMonogram";
+import { formatBackendTime } from "@/lib/format";
 import { badgeLabel, curriculumLabel, schoolNames } from "@/lib/labels";
 import {
   ACCREDITATION_KIND_LABELS,
@@ -40,20 +39,7 @@ interface SchoolDetailPageProps {
 function formatLastUpdated(val?: string | number): string {
   if (!val || val === "ไม่มีข้อมูล") return "ไม่มีข้อมูล";
   const str = String(val).trim();
-  const parsed = Date.parse(str);
-  if (!isNaN(parsed) && (str.includes("-") || str.includes("/"))) {
-    try {
-      const d = new Date(parsed);
-      return d.toLocaleDateString("th-TH", {
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-      });
-    } catch {
-      return str;
-    }
-  }
-  return str;
+  return ((str.includes("-") || str.includes("/")) && formatBackendTime(str)) || str;
 }
 
 const hostOf = (url?: string | null) => {
@@ -120,13 +106,7 @@ export function SchoolDetailPage({ school, onBack, onForum, onOpenCalculator }: 
     );
   }
 
-  const rawLastUpdated =
-    detail.lastUpdated ||
-    school.lastUpdated ||
-    (detail as any).last_updated ||
-    (detail as any).updated_at ||
-    (school as any).last_updated;
-  const lastUpdatedDisplay = formatLastUpdated(rawLastUpdated);
+  const lastUpdatedDisplay = formatLastUpdated(detail.lastUpdated);
 
   const names = schoolNames(school);
 

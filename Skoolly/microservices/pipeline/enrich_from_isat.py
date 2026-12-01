@@ -275,26 +275,6 @@ def match_isat_to_opec(
     return pairs, unmatched
 
 
-def ensure_isat_columns_in_supabase(conn) -> None:
-    """Safety net เท่านั้น — คอลัมน์ชุดนี้ประกาศไว้ใน db/schema.sql แล้วตั้งแต่ v6.5
-
-    เดิมฟังก์ชันนี้เป็นที่เดียวที่สร้างคอลัมน์ ISAT ทำให้ schema จริงกับ db/schema.sql
-    ไม่ตรงกัน (schema drift) ตอนนี้ db/schema.sql เป็นแหล่งความจริงเดียวแล้ว
-    คงฟังก์ชันไว้เพื่อให้ฐานข้อมูลเก่าที่ยังไม่ได้รัน schema ใหม่ยังทำงานต่อได้
-    """
-    sql = """
-    ALTER TABLE school_data.schools
-    ADD COLUMN IF NOT EXISTS is_isat_member BOOLEAN DEFAULT FALSE,
-    ADD COLUMN IF NOT EXISTS is_boarding BOOLEAN DEFAULT FALSE,
-    ADD COLUMN IF NOT EXISTS year_established INTEGER,
-    ADD COLUMN IF NOT EXISTS accreditations TEXT[] DEFAULT '{}',
-    ADD COLUMN IF NOT EXISTS isat_school_name TEXT;
-    """
-    with conn.cursor() as cur:
-        cur.execute(sql)
-    conn.commit()
-
-
 def _fill_from_supabase(opec_schools: List[Dict[str, Any]], dsn: Optional[str]) -> None:
     """ไฟล์ในเครื่องมักมีเว็บไซต์ไม่ครบ (เว็บไซต์ที่ค้นเจอภายหลังอยู่ใน Supabase) — เติมช่องที่ว่างจาก DB ก่อนจับคู่"""
     if not (dsn and psycopg):
@@ -421,7 +401,6 @@ def run_isat_enrichment(apply_to_db: bool = True, progress_callback=None) -> Dic
         try:
             log("กำลังบันทึกข้อมูลสมาชิก ISAT, การรับรองมาตรฐาน และโลโก้สู่ Supabase...", 80, 100)
             with db_connect(dsn, row_factory=dict_row) as conn:
-                ensure_isat_columns_in_supabase(conn)
                 with conn.cursor() as cur:
                     tag_versions(cur, "pipeline", "isat_step")
                     # ล้างธงของแถวที่ไม่อยู่ในผลจับคู่รอบนี้ (ผลผิดจากรอบก่อน หรือโรงเรียนที่ออกจากสมาคม)
@@ -461,7 +440,9 @@ def run_isat_enrichment(apply_to_db: bool = True, progress_callback=None) -> Dic
                     conn.commit()
             log(f"บันทึกข้อมูล ISAT สู่ Supabase สำเร็จ: อัปเดต {db_updated} โรงเรียน, ล้างธงเดิม {db_cleared} โรงเรียน", 100, 100)
         except Exception as e:
+            # the local file is already saved: fail the step so the admin sees the file and Supabase now differ
             log(f"เกิดข้อผิดพลาดในการบันทึก Supabase: {e}", 100, 100)
+            raise
 
     supabase_note = (f"Supabase: อัปเดต {db_updated} / ล้างธง {db_cleared}" if apply_to_db and dsn and psycopg
                      else "ไม่ได้บันทึก Supabase")

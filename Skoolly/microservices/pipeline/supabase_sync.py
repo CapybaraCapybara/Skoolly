@@ -1991,9 +1991,9 @@ def save_scraped_draft_version(school_id: str, result_data: dict[str, Any], dsn:
             ))
             version_id = cur.fetchone()["version_id"]
 
-            tuition_list = result_data.get("tuition_by_grade") or result_data.get("fees_by_grade") or []
+            tuition_list = result_data.get("tuition_by_grade") or []
             for t in tuition_list:
-                grade_label = clean(t.get("grade_level")) or clean(t.get("grade_label"))
+                grade_label = clean(t.get("grade_level"))
                 if not grade_label:
                     continue
                 annual = to_float(t.get("annual_thb"))
@@ -2017,7 +2017,7 @@ def save_scraped_draft_version(school_id: str, result_data: dict[str, Any], dsn:
                 "conditional": "conditional", "optional": "conditional", "ทางเลือก": "conditional"
             }
             for hc in hidden_costs:
-                name = clean(hc.get("name")) or clean(hc.get("fee_name"))
+                name = clean(hc.get("name"))
                 if not name:
                     continue
                 amount = to_float(hc.get("amount_thb"))
@@ -2030,7 +2030,7 @@ def save_scraped_draft_version(school_id: str, result_data: dict[str, Any], dsn:
                     VALUES (%s, %s, %s, %s::school_data.fee_frequency, %s)
                 """, (version_id, name, amount, freq, notes))
 
-            safety = result_data.get("safety_and_security") or result_data.get("safety_policies") or {}
+            safety = result_data.get("safety_and_security") or {}
             if safety:
                 cur.execute("""
                     INSERT INTO school_data.version_safety

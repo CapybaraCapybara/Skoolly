@@ -51,7 +51,6 @@ export interface ScrapedSchoolData {
 }
 
 export interface CalculatorState {
-  schoolName: string;
   startingGradeIndex: number;
   durationYears: number;
   // Selected add-ons, as indexes into the school's hidden_costs (names repeat across grades)
@@ -65,13 +64,13 @@ export type CurrencyCode = "THB" | "USD" | "GBP" | "EUR" | "SGD" | "CNY";
 
 // Rates below are offline fallbacks only; loadLiveCurrencyRates() overwrites them with the
 // latest ECB reference rates when the calculator opens.
-export const CURRENCY_RATES: Record<CurrencyCode, { rate: number; symbol: string; label: string }> = {
-  THB: { rate: 1, symbol: "฿", label: "Thai Baht (THB)" },
-  USD: { rate: 0.029, symbol: "$", label: "US Dollar (USD)" },
-  GBP: { rate: 0.023, symbol: "£", label: "British Pound (GBP)" },
-  EUR: { rate: 0.027, symbol: "€", label: "Euro (EUR)" },
-  SGD: { rate: 0.038, symbol: "S$", label: "Singapore Dollar (SGD)" },
-  CNY: { rate: 0.21, symbol: "¥", label: "Chinese Yuan (CNY)" },
+export const CURRENCY_RATES: Record<CurrencyCode, { rate: number; symbol: string }> = {
+  THB: { rate: 1, symbol: "฿" },
+  USD: { rate: 0.029, symbol: "$" },
+  GBP: { rate: 0.023, symbol: "£" },
+  EUR: { rate: 0.027, symbol: "€" },
+  SGD: { rate: 0.038, symbol: "S$" },
+  CNY: { rate: 0.21, symbol: "¥" },
 };
 
 export interface FeeItemBreakdown {
@@ -329,7 +328,8 @@ export function calculateSchoolCosts(school: ScrapedSchoolData, state: Calculato
   oneTimeTotalTHB += oneTimeAddonsTotal;
 
   let totalTuitionTHB = 0;
-  const totalAddonsTHB = annualAddonsPerYear * duration + oneTimeAddonsTotal;
+  // one-time add-ons are already in oneTimeTotalTHB; counting them here too pushed the cost bar past 100%
+  const totalAddonsTHB = annualAddonsPerYear * duration;
   const yearlySchedule: YearlyScheduleRow[] = [];
 
   // Build year-by-year schedule

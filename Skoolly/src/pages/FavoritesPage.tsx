@@ -10,16 +10,15 @@ import {
   ChevronRight,
   ExternalLink,
   MapPin,
-  GraduationCap,
   BookOpen,
   StickyNote,
   Check,
   X,
 } from "lucide-react";
 import { School } from "@/types";
-import { formatTuition } from "@/components/schools/SchoolCard";
-import { curriculumLabel, languageLabel, schoolNames } from "@/lib/labels";
-import { SchoolMonogram } from "@/components/schools/SchoolMonogram";
+import { formatTuition, SchoolCard } from "@/components/schools/SchoolCard";
+import { feeOrLast } from "@/pages/HomePage";
+import { curriculumLabel, schoolNames } from "@/lib/labels";
 
 interface FavoritesPageProps {
   schools: School[];
@@ -104,7 +103,7 @@ export function FavoritesPage({
 
     result.sort((a, b) => {
       if (sortBy === "tuitionAsc") {
-        return (a.tuitionStart || 0) - (b.tuitionStart || 0);
+        return feeOrLast(a, Number.MAX_SAFE_INTEGER) - feeOrLast(b, Number.MAX_SAFE_INTEGER);
       }
       if (sortBy === "tuitionDesc") {
         return (b.tuitionStart || 0) - (a.tuitionStart || 0);
@@ -398,200 +397,98 @@ export function FavoritesPage({
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                 {displayedSchools.map((school) => {
-                  const isCompared = compareIds.includes(school.id);
                   const note = notes[school.id] || "";
                   const isEditingNote = activeNoteEditId === school.id;
 
                   return (
-                    <div
+                    <SchoolCard
                       key={school.id}
-                      className="group bg-warm-cream rounded-3xl border border-warm-accent shadow-sm hover:shadow-md hover:border-warm-bronze/40 transition-all flex flex-col overflow-hidden"
+                      school={school}
+                      compareIds={compareIds}
+                      favorites={favorites}
+                      onToggleCompare={onToggleCompare}
+                      onToggleFavorite={onToggleFavorite}
+                      onSchoolClick={onSchoolClick}
                     >
-                      {/* Initials header, same layout as SchoolCard */}
-                      <div
-                        className="relative h-44 bg-white border-b border-warm-accent/50 flex items-center justify-center cursor-pointer"
-                        onClick={() => onSchoolClick(school.id)}
-                      >
-                        <SchoolMonogram
-                          initials={school.initials}
-                          className="size-24 rounded-3xl text-3xl shadow-xs group-hover:scale-105 transition-transform duration-300"
-                        />
-
-                        <span className="absolute top-3 left-3 max-w-[60%] truncate text-[11px] font-semibold px-2.5 py-1 rounded-full bg-warm-accent/50 text-warm-charcoal border border-warm-accent select-none">
-                          หลักสูตร {curriculumLabel(school.curriculum)}
-                        </span>
-
-                        {/* Favorite button (Active Heart) */}
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onToggleFavorite(school.id);
-                          }}
-                          title="นำออกจากรายการถูกใจ"
-                          className="absolute top-3 right-3 w-8 h-8 rounded-full bg-rose-500 text-white flex items-center justify-center shadow-md hover:scale-110 active:scale-95 transition-all cursor-pointer"
-                        >
-                          <Heart className="w-4 h-4 fill-current" />
-                        </button>
-                      </div>
-
-                      {/* Content Body */}
-                      <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between">
-                        <div>
-                          <div>
-                            <h3
-                              onClick={() => onSchoolClick(school.id)}
-                              className="font-bold text-base leading-[1.4] text-warm-charcoal hover:text-warm-bronze transition-colors cursor-pointer line-clamp-2"
-                              title={schoolNames(school).primary}
-                            >
-                              {schoolNames(school).primary}
-                            </h3>
-                            {schoolNames(school).secondary && (
-                              <div className="text-xs text-warm-charcoal/60 line-clamp-1 mt-0.5">
-                                {schoolNames(school).secondary}
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="mt-2.5 flex items-center gap-1 text-xs text-warm-charcoal/60">
-                            <MapPin className="w-3.5 h-3.5 text-warm-bronze shrink-0" />
-                            <span className="truncate">{school.location}</span>
-                          </div>
-
-                          <div className="mt-2 flex flex-wrap gap-2 text-[11px] text-warm-charcoal/70">
-                            {school.isIsatMember && (
-                              <span className="bg-warm-bronze/10 text-warm-bronze border border-warm-bronze/25 px-2 py-0.5 rounded-md font-semibold">
-                                สมาชิก ISAT
-                              </span>
-                            )}
-                            {school.isBoarding && (
-                              <span className="bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-md font-medium">
-                                มีหอพัก
-                              </span>
-                            )}
-                            <span className="inline-flex items-center gap-1 bg-warm-cream px-2 py-0.5 rounded-md border border-warm-accent/50">
-                              <GraduationCap className="w-3 h-3 text-warm-bronze" />
-                              {school.grades || "ไม่มีข้อมูลระดับชั้น"}
-                            </span>
-                            {school.language && (
-                              <span className="bg-warm-cream px-2 py-0.5 rounded-md border border-warm-accent/50">
-                                ภาษา{languageLabel(school.language)}
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="mt-3 pt-2.5 pb-1 flex items-end justify-between border-t border-warm-accent/40">
-                            <div>
-                              <span className="text-[10px] uppercase font-bold tracking-wider text-warm-charcoal/50">
-                                ค่าเทอมเริ่มต้น
-                              </span>
-                              <div className="text-base font-bold text-warm-charcoal leading-tight">
-                                {school.tuitionStart > 0 ? (
-                                  <>
-                                    {formatTuition(school.tuitionStart)}
-                                    <span className="text-xs font-normal text-warm-charcoal/50"> /ปี</span>
-                                  </>
-                                ) : (
-                                  <span className="text-xs font-semibold text-warm-charcoal/60">ไม่มีข้อมูล</span>
-                                )}
-                              </div>
+                      {/* ── Parent Memo Note Box ── */}
+                      <div className="mt-4 pt-3 border-t border-warm-accent/60">
+                        {isEditingNote ? (
+                          <div className="space-y-2">
+                            <div className="flex items-center gap-1 text-[11px] font-bold text-warm-charcoal/70">
+                              <StickyNote className="w-3 h-3 text-warm-bronze" />
+                              โน้ต
+                            </div>
+                            <textarea
+                              value={noteDraft}
+                              onChange={(e) => setNoteDraft(e.target.value)}
+                              placeholder="เช่น วัน Open House, เบอร์ฝ่ายรับสมัคร"
+                              rows={2}
+                              className="w-full p-2 text-xs rounded-xl border border-warm-accent bg-warm-cream/50 focus:outline-none focus:border-warm-bronze text-warm-charcoal"
+                              autoFocus
+                            />
+                            <div className="flex justify-end gap-1.5">
+                              <button
+                                onClick={() => setActiveNoteEditId(null)}
+                                className="px-2.5 py-1 text-[11px] rounded-lg border border-warm-accent hover:bg-warm-accent/30 text-warm-charcoal/70"
+                              >
+                                ยกเลิก
+                              </button>
+                              <button
+                                onClick={() => saveNote(school.id, noteDraft)}
+                                className="px-3 py-1 text-[11px] font-bold rounded-lg bg-warm-bronze text-white hover:bg-warm-bronze/90 flex items-center gap-1"
+                              >
+                                <Check className="w-3 h-3" />
+                                บันทึก
+                              </button>
                             </div>
                           </div>
-
-                          {/* ── Parent Memo Note Box ── */}
-                          <div className="mt-4 pt-3 border-t border-warm-accent/60">
-                            {isEditingNote ? (
-                              <div className="space-y-2">
-                                <div className="flex items-center gap-1 text-[11px] font-bold text-warm-charcoal/70">
-                                  <StickyNote className="w-3 h-3 text-warm-bronze" />
-                                  โน้ต
-                                </div>
-                                <textarea
-                                  value={noteDraft}
-                                  onChange={(e) => setNoteDraft(e.target.value)}
-                                  placeholder="เช่น วัน Open House, เบอร์ฝ่ายรับสมัคร"
-                                  rows={2}
-                                  className="w-full p-2 text-xs rounded-xl border border-warm-accent bg-warm-cream/50 focus:outline-none focus:border-warm-bronze text-warm-charcoal"
-                                  autoFocus
-                                />
-                                <div className="flex justify-end gap-1.5">
-                                  <button
-                                    onClick={() => setActiveNoteEditId(null)}
-                                    className="px-2.5 py-1 text-[11px] rounded-lg border border-warm-accent hover:bg-warm-accent/30 text-warm-charcoal/70"
-                                  >
-                                    ยกเลิก
-                                  </button>
-                                  <button
-                                    onClick={() => saveNote(school.id, noteDraft)}
-                                    className="px-3 py-1 text-[11px] font-bold rounded-lg bg-warm-bronze text-white hover:bg-warm-bronze/90 flex items-center gap-1"
-                                  >
-                                    <Check className="w-3 h-3" />
-                                    บันทึก
-                                  </button>
-                                </div>
-                              </div>
-                            ) : note ? (
-                              <div
-                                onClick={() => {
-                                  setNoteDraft(note);
-                                  setActiveNoteEditId(school.id);
-                                }}
-                                className="group/note p-2 rounded-xl bg-amber-50/70 border border-amber-200/80 text-xs text-amber-900 cursor-pointer hover:bg-amber-100/70 transition-colors flex items-start gap-1.5"
-                                title="คลิกเพื่อแก้ไขโน้ต"
-                              >
-                                <StickyNote className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-                                <span className="flex-1 line-clamp-2 italic">"{note}"</span>
-                                <span className="text-[10px] text-amber-700/60 group-hover/note:underline font-semibold ml-1 shrink-0">
-                                  แก้ไข
-                                </span>
-                              </div>
-                            ) : (
-                              <button
-                                onClick={() => {
-                                  setNoteDraft("");
-                                  setActiveNoteEditId(school.id);
-                                }}
-                                className="w-full text-left py-1 text-[11px] text-warm-charcoal/50 hover:text-warm-bronze flex items-center gap-1 font-medium transition-colors"
-                              >
-                                <StickyNote className="w-3 h-3 text-warm-charcoal/40" />
-                                <span>+ เพิ่มโน้ต</span>
-                              </button>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* ── Action Buttons Footer ── */}
-                        <div className="mt-4 pt-3 border-t border-warm-accent flex flex-col gap-2">
-                          <div className="grid grid-cols-2 gap-2">
-                            <button
-                              onClick={() => onOpenCalculator(school.id)}
-                              className="w-full py-2 px-2.5 rounded-xl border border-warm-accent bg-warm-cream/60 hover:bg-warm-cream hover:border-warm-bronze text-warm-charcoal font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                            >
-                              <Calculator className="w-3.5 h-3.5 text-warm-bronze" />
-                              <span>คำนวณค่าใช้จ่าย</span>
-                            </button>
-
-                            <button
-                              onClick={() => onToggleCompare(school.id)}
-                              className={`w-full py-2 px-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${isCompared
-                                  ? "bg-warm-charcoal text-white border-warm-charcoal"
-                                  : "border-warm-accent bg-white hover:border-warm-charcoal text-warm-charcoal"
-                                }`}
-                            >
-                              <GitCompare className="w-3.5 h-3.5" />
-                              <span>{isCompared ? "อยู่ในเปรียบเทียบ" : "เปรียบเทียบ"}</span>
-                            </button>
-                          </div>
-
-                          <button
-                            onClick={() => onSchoolClick(school.id)}
-                            className="w-full py-2.5 rounded-xl bg-warm-cream hover:bg-warm-accent/70 text-warm-charcoal text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                        ) : note ? (
+                          <div
+                            onClick={() => {
+                              setNoteDraft(note);
+                              setActiveNoteEditId(school.id);
+                            }}
+                            className="group/note p-2 rounded-xl bg-amber-50/70 border border-amber-200/80 text-xs text-amber-900 cursor-pointer hover:bg-amber-100/70 transition-colors flex items-start gap-1.5"
+                            title="คลิกเพื่อแก้ไขโน้ต"
                           >
-                            <span>ดูรายละเอียด</span>
-                            <ExternalLink className="w-3.5 h-3.5 text-warm-bronze" />
+                            <StickyNote className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                            <span className="flex-1 line-clamp-2 italic">"{note}"</span>
+                            <span className="text-[10px] text-amber-700/60 group-hover/note:underline font-semibold ml-1 shrink-0">
+                              แก้ไข
+                            </span>
+                          </div>
+                        ) : (
+                          <button
+                            onClick={() => {
+                              setNoteDraft("");
+                              setActiveNoteEditId(school.id);
+                            }}
+                            className="w-full text-left py-1 text-[11px] text-warm-charcoal/50 hover:text-warm-bronze flex items-center gap-1 font-medium transition-colors"
+                          >
+                            <StickyNote className="w-3 h-3 text-warm-charcoal/40" />
+                            <span>+ เพิ่มโน้ต</span>
                           </button>
-                        </div>
+                        )}
                       </div>
-                    </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          onClick={() => onOpenCalculator(school.id)}
+                          className="w-full py-2 px-2.5 rounded-xl border border-warm-accent bg-warm-cream/60 hover:bg-warm-cream hover:border-warm-bronze text-warm-charcoal font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <Calculator className="w-3.5 h-3.5 text-warm-bronze" />
+                          <span>คำนวณค่าใช้จ่าย</span>
+                        </button>
+
+                        <button
+                          onClick={() => onSchoolClick(school.id)}
+                          className="w-full py-2 px-2.5 rounded-xl bg-warm-cream hover:bg-warm-accent/70 text-warm-charcoal text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <span>ดูรายละเอียด</span>
+                          <ExternalLink className="w-3.5 h-3.5 text-warm-bronze" />
+                        </button>
+                      </div>
+                    </SchoolCard>
                   );
                 })}
               </div>

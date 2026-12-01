@@ -4,13 +4,12 @@ import sys
 import time
 import uuid
 import threading
-from collections import Counter
 from datetime import date
 from typing import List, Optional
 from urllib.parse import urlsplit
 
 import requests
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
@@ -178,11 +177,22 @@ def update_progress(task, current, total, log=""):
 BUSY = {"status": "already_running", "detail": "มีงานอื่นกำลังทำงานอยู่ รอให้เสร็จก่อนแล้วค่อยสั่งใหม่"}
 
 
-def _require_idle():
-    """Single-school edits save the whole dataset too, so they wait for a running job."""
+_editing = False   # a single-school edit is saving; guarded by state_lock
+
+
+def _idle_edit():
+    """Single-school edits save the whole dataset too: an edit waits for a running job, and holds off a new
+    job (and a second edit) until it has saved, or the later writer would save over the earlier one's file."""
+    global _editing
     with state_lock:
-        if scraper_state["is_running"]:
+        if scraper_state["is_running"] or _editing:
             raise HTTPException(status_code=409, detail=BUSY["detail"])
+        _editing = True
+    try:
+        yield
+    finally:
+        with state_lock:
+            _editing = False
 
 
 def _scaled_progress(prefix, lo, hi):
@@ -215,7 +225,7 @@ def _run_job(steps):
 def _start_job(task, first_log, steps):
     """Runs `steps` ([(label, fn(progress))]) in a background thread unless a job is running."""
     with state_lock:
-        if scraper_state["is_running"]:
+        if scraper_state["is_running"] or _editing:
             return JSONResponse(status_code=400, content=BUSY)
         scraper_state.update(is_running=True, task=task, current=0, total=100, percent=0, log=first_log,
                              logs=[f"[{time.strftime('%H:%M:%S')}] {first_log}"])
@@ -327,7 +337,8 @@ def _scrape_via_saga(school_id, school_name: str, website: str, run_id: str, sha
         return {"error": "ข้อมูลที่ scrape มาไม่ผ่านการตรวจ: " + "; ".join(map(str, body.get("errors") or [])),
                 "fail_status": "error"}
     if saga == "saga_failed" and body.get("failed_at") == "database":
-        return {"error": f"บันทึกแบบร่างไม่สำเร็จ (Saga ชดเชยแล้ว): {body.get('error')}", "fail_status": "error"}
+        undone = "Saga ชดเชยแล้ว" if body.get("compensated") else "Saga ชดเชยไม่สำเร็จ อาจมีร่างค้างในคิว"
+        return {"error": f"บันทึกแบบร่างไม่สำเร็จ ({undone}): {body.get('error')}", "fail_status": "error"}
     if saga == "saga_failed":
         return {"error": f"Scraper ทำไม่สำเร็จ: {body.get('error')}",
                 "fail_status": "timeout" if body.get("timed_out") else "error"}
@@ -347,7 +358,7 @@ def step_scrape_school(progress, school_id, school_name, website):
     t_req = time.time()
     out = _scrape_via_saga(school_id, school_name, website, str(uuid.uuid4()), website in _shared_websites())
     if "error" in out:
-        # Logged like a batch failure, so Scrape Logs shows it and "only failed" picks the school
+        # Logged like a batch failure, so Scrape Logs shows it
         log_school_scrape(school_id=school_id, phase="extract", status=out["fail_status"], page_scraped=website,
                           elapsed_sec=round(time.time() - t_req, 2), error_message=out["error"])
         raise RuntimeError(f"ข้ามโรงเรียนนี้: {out['error']}" if out["fail_status"] == "blocked" else out["error"])
@@ -372,48 +383,20 @@ def _saga_down() -> list[str]:
     return [name for name, url in SAGA_SERVICES.items() if not _alive(url)]
 
 
-def _failed_school_ids() -> set[str]:
-    """school_id of schools whose latest scrape (ignoring admin-approval rows) never got a result."""
-    with db_connect(get_current_dsn()) as conn:
-        with conn.cursor() as cur:
-            cur.execute("""
-                WITH runs AS (
-                  SELECT DISTINCT ON (school_id) school_id, status::text AS status
-                  FROM school_data.school_scrape_log
-                  WHERE school_id IS NOT NULL
-                    AND COALESCE(ai_reasoning, '') <> 'Admin approved and published draft to live database'
-                  ORDER BY school_id, created_at DESC)
-                SELECT school_id::text FROM runs WHERE status IN ('nav_failed', 'error', 'timeout')
-            """)
-            return {r[0] for r in cur.fetchall()}
-
-
 MAX_CONSECUTIVE_FAILS = 5
 
 
-def step_batch_scrape_websites(progress, max_schools: Optional[int] = None, only_failed: bool = False):
+def step_batch_scrape_websites(progress, max_schools: Optional[int] = None):
     """Batch scrapes all schools that have an official website into draft versions and records logs.
 
-    only_failed=True re-runs just the schools whose latest scrape returned nothing
-    (nav_failed / error / timeout), so already-scraped schools don't get duplicate drafts.
-    """
-    try:
-        supa_data = fetch_supabase_schools(limit=1000)
-        schools = supa_data.get("schools", [])
-    except Exception as e:
-        print(f"[School Service] Warning: Could not fetch from Supabase ({e}), falling back to local JSON")
-        schools = get_current_schools()
-        
+    Reads the schools from the database: without it no draft can be saved, so the batch stops instead of
+    spending Gemini calls on every school (an error here ends the job with its message)."""
+    schools = fetch_supabase_schools(limit=1000).get("schools", [])
     with_websites = [
-        s for s in schools 
+        s for s in schools
         if str(s.get("website") or s.get("official_website_url") or s.get("official_website") or "").strip()
     ]
-    # counted over every school, before any filter: a group site is shared even when one campus is re-run alone
-    uses = Counter(str(s.get("website") or s.get("official_website") or "").strip() for s in with_websites)
-    shared = {w for w, n in uses.items() if n > 1}
-    if only_failed:
-        failed_ids = _failed_school_ids()
-        with_websites = [s for s in with_websites if str(s.get("school_id") or "") in failed_ids]
+    shared = _shared_websites()
     if max_schools and max_schools > 0:
         with_websites = with_websites[:max_schools]
     
@@ -430,6 +413,7 @@ def step_batch_scrape_websites(progress, max_schools: Optional[int] = None, only
         return
 
     success_count = 0
+    unchanged_count = 0
     fail_count = 0
     consecutive_fails = 0
     batch_run_id = str(uuid.uuid4())
@@ -449,7 +433,10 @@ def step_batch_scrape_websites(progress, max_schools: Optional[int] = None, only
         elapsed = round(time.time() - t_req, 2)
 
         if saved:
-            success_count += 1
+            if out["saved"].get("unchanged"):
+                unchanged_count += 1   # same data as the live version: no new draft
+            else:
+                success_count += 1
             consecutive_fails = 0
         else:
             fail_count += 1
@@ -464,18 +451,23 @@ def step_batch_scrape_websites(progress, max_schools: Optional[int] = None, only
             )
             if fail_status != "blocked":  # a robots.txt refusal says nothing about the services' health
                 consecutive_fails += 1
-            if consecutive_fails >= MAX_CONSECUTIVE_FAILS and _saga_down():
-                progress("หยุด batch: บริการ Saga ไม่ตอบ", curr_num, total,
-                         f"ล้มติดกัน {consecutive_fails} โรงเรียนและ {', '.join(_saga_down())} ไม่ตอบ — หยุดไว้ก่อนเพื่อไม่ให้ล้มทั้งรอบ")
-                break
+            if consecutive_fails >= MAX_CONSECUTIVE_FAILS:
+                down = _saga_down()
+                if not test_database_connection().get("connected"):
+                    down.append("ฐานข้อมูล")
+                if down:
+                    progress("หยุด batch: บริการไม่ตอบ", curr_num, total,
+                             f"ล้มติดกัน {consecutive_fails} โรงเรียนและ {', '.join(down)} ไม่ตอบ — หยุดไว้ก่อนเพื่อไม่ให้ล้มทั้งรอบ")
+                    break
 
         time.sleep(1.0)
 
     progress(
-        f"Batch Scrape เสร็จสิ้น (สำเร็จ {success_count}, ไม่สำเร็จ {fail_count})",
+        f"Batch Scrape เสร็จสิ้น (ร่างใหม่ {success_count}, ข้อมูลไม่เปลี่ยน {unchanged_count}, ไม่สำเร็จ {fail_count})",
         total,
         total,
-        f"บันทึกแบบร่าง {success_count} โรงเรียนลง Supabase และ school_scrape_log รอแอดมินอนุมัติ",
+        f"บันทึกแบบร่าง {success_count} โรงเรียนลง Supabase รอแอดมินอนุมัติ"
+        + (f", ข้อมูลไม่เปลี่ยน {unchanged_count} โรงเรียนจึงไม่สร้างร่าง" if unchanged_count else ""),
     )
 
 
@@ -542,18 +534,16 @@ class VerifyWebsitePayload(BaseModel):
     # means another admin saved first: 409. Omitted (scripts, curl): no check.
     expected_version_id: Optional[str] = None
 
-@app.post("/api/websites/verify")
+@app.post("/api/websites/verify", dependencies=[Depends(_idle_edit)])
 def api_verify_website(payload: VerifyWebsitePayload):
-    _require_idle()
     try:
         return verify_or_update_school_url(payload.school_code, payload.website, payload.is_verified,
                                            payload.expected_version_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
-@app.post("/api/websites/sync-registry")
+@app.post("/api/websites/sync-registry", dependencies=[Depends(_idle_edit)])
 def api_sync_registry():
-    _require_idle()
     return bulk_sync_from_reference_txt()
 
 @app.post("/api/websites/health-check")
@@ -573,7 +563,7 @@ class SyncSupabasePayload(BaseModel):
 def get_supabase_status():
     return test_database_connection()
 
-@app.post("/api/supabase/init-schema")
+@app.post("/api/supabase/init-schema", dependencies=[Depends(_idle_edit)])
 def run_init_schema():
     try:
         res = initialize_schema_on_supabase()
@@ -640,7 +630,7 @@ def get_supabase_schools_endpoint(
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/api/supabase/clear-data")
+@app.post("/api/supabase/clear-data", dependencies=[Depends(_idle_edit)])
 def post_clear_supabase_data():
     try:
         return clear_supabase_data()
@@ -696,16 +686,14 @@ def get_supabase_scrape_logs_endpoint(limit: int = 150, offset: int = 0):
 
 class BatchScrapePayload(BaseModel):
     max_schools: Optional[int] = None
-    only_failed: bool = False
 
 @app.post("/api/scraper/batch-run")
 def trigger_batch_scrape(payload: Optional[BatchScrapePayload] = None):
     max_count = payload.max_schools if payload else None
-    only_failed = payload.only_failed if payload else False
     return _start_job(
         "กำลังรัน Batch Scrape โรงเรียนที่มีเว็บไซต์...",
         "เริ่มกระบวนการ Scrape ข้อมูลโรงเรียนนานาชาติทั้งหมดที่มีลิงก์ทางการใน Database",
-        [("Batch Scrape Websites", lambda p: step_batch_scrape_websites(p, max_count, only_failed))]
+        [("Batch Scrape Websites", lambda p: step_batch_scrape_websites(p, max_count))]
     )
 
 class UpdateSchoolPayload(BaseModel):
@@ -714,9 +702,8 @@ class UpdateSchoolPayload(BaseModel):
     website_source: Optional[str] = "Manual Edit"
     expected_version_id: Optional[str] = None   # as in VerifyWebsitePayload
 
-@app.put("/api/school/{school_code}")
+@app.put("/api/school/{school_code}", dependencies=[Depends(_idle_edit)])
 def update_school(school_code: str, payload: UpdateSchoolPayload):
-    _require_idle()
     if not any(s.get("school_code") == school_code for s in get_current_schools()):
         raise HTTPException(status_code=404, detail="School not found")
     # A link typed by an admin is an admin decision: recorded in the registry like the verify button, so every
@@ -750,10 +737,10 @@ class ConfirmCurriculumsPayload(BaseModel):
     expected_version_id: Optional[str] = None   # as in VerifyWebsitePayload
 
 
-@app.put("/api/school/{school_code}/curriculums")
+@app.put("/api/school/{school_code}/curriculums", dependencies=[Depends(_idle_edit)])
 def confirm_curriculums(school_code: str, payload: ConfirmCurriculumsPayload):
     """An admin's choice of curriculums; later OPEC imports keep it."""
-    _require_idle()   # a running import would write over the choice
+    # a running import would write over the choice
     try:
         return confirm_school_curriculums(school_code, payload.curriculums, payload.confirmed_by,
                                           payload.expected_version_id)
@@ -761,10 +748,9 @@ def confirm_curriculums(school_code: str, payload: ConfirmCurriculumsPayload):
         raise HTTPException(status_code=400, detail=str(e))
 
 
-@app.delete("/api/school/{school_code}/curriculums")
+@app.delete("/api/school/{school_code}/curriculums", dependencies=[Depends(_idle_edit)])
 def clear_curriculums(school_code: str, expected_version_id: Optional[str] = None):
     """Drops an admin's choice; the school follows OPEC (or its website when OPEC names none) again."""
-    _require_idle()
     school = _find_school(get_current_schools(), school_code) or {}
     try:
         return clear_curriculums_confirmation(school_code, school.get("curriculums"), expected_version_id)
@@ -772,11 +758,10 @@ def clear_curriculums(school_code: str, expected_version_id: Optional[str] = Non
         raise HTTPException(status_code=404, detail=str(e))
 
 
-@app.post("/api/schools/check-opec")
+@app.post("/api/schools/check-opec", dependencies=[Depends(_idle_edit)])
 def post_check_opec_presence():
     """Compares our schools with OPEC's current list and dates the ones OPEC dropped. Unlike the full
     OPEC fetch it imports nothing, so curriculums, pins and other fields stay as they are."""
-    _require_idle()
     try:
         opec = search_international_schools()
     except requests.RequestException as e:
@@ -880,11 +865,11 @@ def _follow_restored_version(school_code: str, restored: dict) -> None:
         save_schools(schools)
 
 
-@app.post("/api/school/{school_code}/versions/{version_id}/restore")
+@app.post("/api/school/{school_code}/versions/{version_id}/restore", dependencies=[Depends(_idle_edit)])
 def post_restore_school_version(school_code: str, version_id: uuid.UUID,
                                 payload: Optional[RestoreVersionPayload] = None):
     """Rollback: a new published version with the values of an older one; history stays as it is."""
-    _require_idle()   # a running job would write the link or pin back
+    # a running job would write the link or pin back
     try:
         restored = restore_school_version(school_code, str(version_id),
                                           payload.expected_version_id if payload else None)
@@ -894,9 +879,8 @@ def post_restore_school_version(school_code: str, version_id: uuid.UUID,
     return restored
 
 
-@app.post("/api/school/{school_code}/resolve")
+@app.post("/api/school/{school_code}/resolve", dependencies=[Depends(_idle_edit)])
 def resolve_one_school(school_code: str):
-    _require_idle()
     updated = resolve_single_school_by_code(school_code)
     if updated:
         updated["last_updated"] = time.strftime("%Y-%m-%d %H:%M:%S")

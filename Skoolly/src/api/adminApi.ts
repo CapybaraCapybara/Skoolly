@@ -12,52 +12,55 @@ import type {
 
 const API_BASE = ""; // Relative path to support Vite proxy and server middlewares
 
-export async function getScraperProgress(): Promise<ScraperProgressState | null> {
-  try {
-    const res = await fetch(`${API_BASE}/api/progress?t=${Date.now()}`, { cache: "no-store" });
-    if (res.ok) {
-      return await res.json();
-    }
-  } catch (err) {
-    // Backend service not running
-  }
-  return null;
-}
-
 const BACKEND_DOWN = "เชื่อมต่อ backend (พอร์ต 8004) ไม่ได้ ตรวจสอบว่าเปิด start-dev.bat อยู่";
 
-export async function postAction(endpoint: string): Promise<{ status: string }> {
+/** fetch, then the JSON body; on failure throws the server's `detail`, else `fallback` */
+async function request<T>(
+  path: string,
+  fallback: string | ((status: number) => string),
+  init?: RequestInit
+): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${endpoint}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-    });
+    res = await fetch(`${API_BASE}${path}`, init);
   } catch {
     // fetch itself rejected: nothing is listening at all.
     throw new Error(BACKEND_DOWN);
   }
-
   if (!res.ok) {
     // The dev proxy answers with a non-JSON 500 when the backend is down, so
     // read as text first — res.json() would throw and hide the real cause.
     const body = await res.text().catch(() => "");
-    let detail = "";
+    let parsed: { detail?: unknown } | null = null;
     try {
-      const parsed = JSON.parse(body);
-      detail = parsed.detail || parsed.status || "";
+      parsed = JSON.parse(body);
     } catch {
       // not JSON — the proxy, not the API, produced this response
     }
+    // FastAPI's 422 detail is a list, not a message
+    const detail = typeof parsed?.detail === "string" ? parsed.detail : "";
     if (detail) throw new Error(detail);
-    throw new Error(res.status >= 500 ? BACKEND_DOWN : `Action failed (HTTP ${res.status})`);
+    // 409: a pipeline job is running, or another admin saved this school after the page loaded it
+    if (res.status === 409) throw new Error("มีงานอื่นกำลังทำงานอยู่");
+    if (res.status >= 500 && !parsed) throw new Error(BACKEND_DOWN);
+    throw new Error(typeof fallback === "function" ? fallback(res.status) : fallback);
   }
-
-  return await res.json();
+  return res.json();
 }
 
-// 409: a pipeline job is running and would save over this edit, or another admin saved this school
-// after the page loaded it; `detail` says which
+export async function getScraperProgress(): Promise<ScraperProgressState | null> {
+  // null while the backend service is not running
+  return request<ScraperProgressState>(`/api/progress?t=${Date.now()}`, "", { cache: "no-store" }).catch(() => null);
+}
+
+export async function postAction(endpoint: string): Promise<{ status: string }> {
+  return request(endpoint, (status) => `Action failed (HTTP ${status})`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+// 409 as in request(), for the two calls that return null on other failures
 async function throwIfBusy(res: Response): Promise<void> {
   if (res.status !== 409) return;
   const body = await res.json().catch(() => ({}));
@@ -83,22 +86,12 @@ export async function updateSchoolWebsite(
 export async function getSchoolVersions(
   schoolCode: string
 ): Promise<{ current_version_id: string | null; versions: SchoolVersion[] }> {
-  const res = await fetch(`${API_BASE}/api/school/${schoolCode}/versions`, { cache: "no-store" });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error(body.detail || "อ่านประวัติเวอร์ชันไม่สำเร็จ");
-  }
-  return await res.json();
+  return request(`/api/school/${schoolCode}/versions`, "อ่านประวัติเวอร์ชันไม่สำเร็จ", { cache: "no-store" });
 }
 
 /** A version next to the one published now: what restoring it would change */
 export async function getVersionCompare(schoolCode: string, versionId: string): Promise<VersionCompare> {
-  const res = await fetch(`${API_BASE}/api/school/${schoolCode}/versions/${versionId}/compare`, { cache: "no-store" });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error(body.detail || "อ่านข้อมูลฉบับนี้ไม่สำเร็จ");
-  }
-  return await res.json();
+  return request(`/api/school/${schoolCode}/versions/${versionId}/compare`, "อ่านข้อมูลฉบับนี้ไม่สำเร็จ", { cache: "no-store" });
 }
 
 /** Publishes a new version with the values of `versionId`; the history stays as it is */
@@ -107,16 +100,11 @@ export async function restoreSchoolVersion(
   versionId: string,
   expectedVersionId: string | null
 ): Promise<{ version_id: string; version_number: number; restored_from: number }> {
-  const res = await fetch(`${API_BASE}/api/school/${schoolCode}/versions/${versionId}/restore`, {
+  return request(`/api/school/${schoolCode}/versions/${versionId}/restore`, "ย้อนเวอร์ชันไม่สำเร็จ", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ expected_version_id: expectedVersionId }),
   });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error(body.detail || "ย้อนเวอร์ชันไม่สำเร็จ");
-  }
-  return await res.json();
 }
 
 export async function resolveSchoolWebsite(schoolCode: string): Promise<OpecSchoolRecord | null> {
@@ -156,12 +144,7 @@ export async function getSchoolHistory(
   const path = schoolCode
     ? `/api/school/${schoolCode}/history`
     : `/api/schools/history${qs.toString() ? `?${qs}` : ""}`;
-  const res = await fetch(`${API_BASE}${path}`, { cache: "no-store" });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error(body.detail || "อ่านประวัติการแก้ไขไม่สำเร็จ");
-  }
-  return (await res.json()).history;
+  return (await request<{ history: SchoolChange[] }>(path, "อ่านประวัติการแก้ไขไม่สำเร็จ", { cache: "no-store" })).history;
 }
 
 export interface SupabaseStatusResponse {
@@ -175,38 +158,26 @@ export interface SupabaseStatusResponse {
 }
 
 export async function getSupabaseStatus(): Promise<SupabaseStatusResponse> {
-  try {
-    const res = await fetch(`${API_BASE}/api/supabase/status?t=${Date.now()}`, { cache: "no-store" });
-    if (res.ok) {
-      return await res.json();
+  return request<SupabaseStatusResponse>(`/api/supabase/status?t=${Date.now()}`, "", { cache: "no-store" }).catch(
+    (err) => {
+      console.debug("[adminApi] getSupabaseStatus failed:", err);
+      return { configured: false, connected: false, error: "ไม่สามารถเชื่อมต่อ OPEC Service ได้" };
     }
-  } catch (err) {
-    console.debug("[adminApi] getSupabaseStatus failed:", err);
-  }
-  return {
-    configured: false,
-    connected: false,
-    error: "ไม่สามารถเชื่อมต่อ OPEC Service ได้",
-  };
+  );
 }
 
 export async function initSupabaseSchema(): Promise<{ status: string; message: string }> {
-  const res = await fetch(`${API_BASE}/api/supabase/init-schema`, {
+  return request(`/api/supabase/init-schema`, "สร้าง Schema ไม่สำเร็จ", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "ไม่สามารถสร้าง Schema ได้" }));
-    throw new Error(err.detail || "สร้าง Schema ไม่สำเร็จ");
-  }
-  return await res.json();
 }
 
 export async function syncOpecToSupabase(options?: {
   fetchFresh?: boolean;
   publishInitial?: boolean;
 }): Promise<{ status: string }> {
-  const res = await fetch(`${API_BASE}/api/sync-to-supabase`, {
+  return request(`/api/sync-to-supabase`, "เริ่มนำเข้าข้อมูลไม่สำเร็จ", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -214,30 +185,16 @@ export async function syncOpecToSupabase(options?: {
       publish_initial: options?.publishInitial ?? true,
     }),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "ไม่สามารถเริ่มนำเข้าข้อมูลได้" }));
-    throw new Error(err.detail || "เริ่มนำเข้าข้อมูลไม่สำเร็จ");
-  }
-  return await res.json();
 }
 
 export async function clearSupabaseData(): Promise<{ status: string; deleted_count: number; message: string }> {
-  const res = await fetch(`${API_BASE}/api/supabase/clear-data`, {
+  return request(`/api/supabase/clear-data`, "ล้างข้อมูล Supabase ไม่สำเร็จ", {
     method: "POST",
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "ไม่สามารถล้างข้อมูลใน Supabase ได้" }));
-    throw new Error(err.detail || "ล้างข้อมูล Supabase ไม่สำเร็จ");
-  }
-  return await res.json();
 }
 
 export async function getWebsiteRegistry(): Promise<WebsiteRegistryResponse> {
-  const res = await fetch(`${API_BASE}/api/websites/registry?t=${Date.now()}`, { cache: "no-store" });
-  if (!res.ok) {
-    throw new Error("ไม่สามารถดึงข้อมูลทะเบียนเว็บไซต์ทางการได้");
-  }
-  return await res.json();
+  return request(`/api/websites/registry?t=${Date.now()}`, "ไม่สามารถดึงข้อมูลทะเบียนเว็บไซต์ทางการได้", { cache: "no-store" });
 }
 
 export async function verifySchoolWebsite(
@@ -246,7 +203,7 @@ export async function verifySchoolWebsite(
   isVerified: boolean = true,
   expectedVersionId?: string | null
 ): Promise<{ status: string; website: string; website_source: string; version_id: string }> {
-  const res = await fetch(`${API_BASE}/api/websites/verify`, {
+  return request(`/api/websites/verify`, "ไม่สามารถบันทึกการรับรองเว็บไซต์ได้", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -256,11 +213,6 @@ export async function verifySchoolWebsite(
       expected_version_id: expectedVersionId,
     }),
   });
-  await throwIfBusy(res);
-  if (!res.ok) {
-    throw new Error("ไม่สามารถบันทึกการรับรองเว็บไซต์ได้");
-  }
-  return await res.json();
 }
 
 export async function syncWebsiteRegistryFromText(): Promise<{
@@ -269,44 +221,27 @@ export async function syncWebsiteRegistryFromText(): Promise<{
   synced_supabase: number;
   total_in_file: number;
 }> {
-  const res = await fetch(`${API_BASE}/api/websites/sync-registry`, {
+  return request(`/api/websites/sync-registry`, "ไม่สามารถซิงค์ข้อมูลจาก schoolAndURL.txt ได้", {
     method: "POST",
   });
-  await throwIfBusy(res);
-  if (!res.ok) {
-    throw new Error("ไม่สามารถซิงค์ข้อมูลจาก schoolAndURL.txt ได้");
-  }
-  return await res.json();
 }
 
 export async function triggerWebsiteHealthCheck(): Promise<{ status: string }> {
-  const res = await fetch(`${API_BASE}/api/websites/health-check`, {
+  return request(`/api/websites/health-check`, "ไม่สามารถเริ่มตรวจเช็คสุขภาพเว็บไซต์ได้", {
     method: "POST",
   });
-  if (!res.ok) {
-    throw new Error("ไม่สามารถเริ่มตรวจเช็คสุขภาพเว็บไซต์ได้");
-  }
-  return await res.json();
 }
 
 export async function getWebsiteHealthCheckStatus(): Promise<WebsiteHealthState> {
-  const res = await fetch(`${API_BASE}/api/websites/health-check/status?t=${Date.now()}`, {
+  return request(`/api/websites/health-check/status?t=${Date.now()}`, "ไม่สามารถดึงสถานะการตรวจสุขภาพเว็บไซต์ได้", {
     cache: "no-store",
   });
-  if (!res.ok) {
-    throw new Error("ไม่สามารถดึงสถานะการตรวจสุขภาพเว็บไซต์ได้");
-  }
-  return await res.json();
 }
 
 export async function getPendingVersions(): Promise<PendingVersionRecord[]> {
-  const res = await fetch(`${API_BASE}/api/supabase/pending-versions?t=${Date.now()}`, {
+  return request(`/api/supabase/pending-versions?t=${Date.now()}`, "ไม่สามารถดึงรายการเวอร์ชันที่รอตรวจสอบได้", {
     cache: "no-store",
   });
-  if (!res.ok) {
-    throw new Error("ไม่สามารถดึงรายการเวอร์ชันที่รอตรวจสอบได้");
-  }
-  return await res.json();
 }
 
 /** Parts of a draft an admin can turn down while approving the rest (APPROVAL_PARTS in supabase_sync.py) */
@@ -321,32 +256,22 @@ export async function approveVersion(versionId: string, keepLive: ApprovalPart[]
   max_tuition?: number | null;
   has_safeguarding?: boolean | null;
 }> {
-  const res = await fetch(`${API_BASE}/api/supabase/versions/${versionId}/approve`, {
+  return request(`/api/supabase/versions/${versionId}/approve`, "ไม่สามารถอนุมัติเวอร์ชันได้", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ keep_live: keepLive }),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "การอนุมัติล้มเหลว" }));
-    throw new Error(err.detail || "ไม่สามารถอนุมัติเวอร์ชันได้");
-  }
-  return await res.json();
 }
 
 export async function rejectVersion(
   versionId: string,
   reason?: string
 ): Promise<{ status: string; action: string; version_id: string }> {
-  const res = await fetch(`${API_BASE}/api/supabase/versions/${versionId}/reject`, {
+  return request(`/api/supabase/versions/${versionId}/reject`, "ไม่สามารถปฏิเสธเวอร์ชันได้", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ reason: reason || "ไม่ผ่านเกณฑ์การตรวจสอบของแอดมิน" }),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "การปฏิเสธล้มเหลว" }));
-    throw new Error(err.detail || "ไม่สามารถปฏิเสธเวอร์ชันได้");
-  }
-  return await res.json();
 }
 
 export async function scrapeSchoolTuition(
@@ -354,7 +279,7 @@ export async function scrapeSchoolTuition(
   schoolName: string,
   website: string
 ): Promise<{ status: string; message: string }> {
-  const res = await fetch(`${API_BASE}/api/supabase/scrape-school`, {
+  return request(`/api/supabase/scrape-school`, "ไม่สามารถเริ่ม Scrape ค่าเทอมได้", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -363,43 +288,24 @@ export async function scrapeSchoolTuition(
       website: website,
     }),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "ไม่สามารถเริ่ม Scrape ได้" }));
-    throw new Error(err.detail || "ไม่สามารถเริ่ม Scrape ค่าเทอมได้");
-  }
-  return await res.json();
 }
 
 export async function getScrapeLogs(limit: number = 100, offset: number = 0): Promise<ScrapeLogRecord[]> {
-  const res = await fetch(`${API_BASE}/api/supabase/scrape-logs?limit=${limit}&offset=${offset}&t=${Date.now()}`, {
+  return request(`/api/supabase/scrape-logs?limit=${limit}&offset=${offset}&t=${Date.now()}`, "ไม่สามารถดึงประวัติ AI & Scraper Logs ได้", {
     cache: "no-store",
   });
-  if (!res.ok) {
-    throw new Error("ไม่สามารถดึงประวัติ AI & Scraper Logs ได้");
-  }
-  return await res.json();
 }
 
 export async function triggerBatchScrape(maxSchools?: number): Promise<{ status: string }> {
-  const res = await fetch(`${API_BASE}/api/scraper/batch-run`, {
+  return request(`/api/scraper/batch-run`, "ไม่สามารถเริ่ม Batch Scrape ได้", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ max_schools: maxSchools || null }),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "ไม่สามารถเริ่ม Batch Scrape ได้" }));
-    throw new Error(err.detail || "ไม่สามารถเริ่ม Batch Scrape ได้");
-  }
-  return await res.json();
 }
 
 export async function getCurriculumReview(): Promise<CurriculumReviewResponse> {
-  const res = await fetch(`${API_BASE}/api/curriculums/review?t=${Date.now()}`, { cache: "no-store" });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "ไม่สามารถดึงรายการหลักสูตรที่ต้องตรวจได้");
-  }
-  return await res.json();
+  return request(`/api/curriculums/review?t=${Date.now()}`, "ไม่สามารถดึงรายการหลักสูตรที่ต้องตรวจได้", { cache: "no-store" });
 }
 
 // The backend also stores who confirmed; it will come from the signed-in admin once the admin page has a login
@@ -408,16 +314,11 @@ export async function confirmSchoolCurriculums(
   curriculums: string[],
   expectedVersionId?: string | null
 ): Promise<{ status: string; curriculums: string[] }> {
-  const res = await fetch(`${API_BASE}/api/school/${schoolCode}/curriculums`, {
+  return request(`/api/school/${schoolCode}/curriculums`, "บันทึกหลักสูตรไม่สำเร็จ", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ curriculums, expected_version_id: expectedVersionId }),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "บันทึกหลักสูตรไม่สำเร็จ");
-  }
-  return await res.json();
 }
 
 export async function clearSchoolCurriculums(
@@ -425,12 +326,7 @@ export async function clearSchoolCurriculums(
   expectedVersionId?: string | null
 ): Promise<{ status: string; curriculums: string[] }> {
   const query = expectedVersionId ? `?expected_version_id=${encodeURIComponent(expectedVersionId)}` : "";
-  const res = await fetch(`${API_BASE}/api/school/${schoolCode}/curriculums${query}`, { method: "DELETE" });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "ยกเลิกการยืนยันไม่สำเร็จ");
-  }
-  return await res.json();
+  return request(`/api/school/${schoolCode}/curriculums${query}`, "ยกเลิกการยืนยันไม่สำเร็จ", { method: "DELETE" });
 }
 
 /** Compares the schools with OPEC's current list without importing anything (about 10 seconds) */
@@ -439,21 +335,11 @@ export async function checkOpecPresence(): Promise<{
   listed_again: string[];
   missing_still_shown: number;
 }> {
-  const res = await fetch(`${API_BASE}/api/schools/check-opec`, { method: "POST" });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "ตรวจกับรายชื่อ OPEC ไม่สำเร็จ");
-  }
-  return await res.json();
+  return request(`/api/schools/check-opec`, "ตรวจกับรายชื่อ OPEC ไม่สำเร็จ", { method: "POST" });
 }
 
 async function postSchoolClosure(schoolCode: string, action: "close" | "reopen") {
-  const res = await fetch(`${API_BASE}/api/school/${schoolCode}/${action}`, { method: "POST" });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "บันทึกไม่สำเร็จ");
-  }
-  return (await res.json()) as { school_code: string; status: "active" | "archived" };
+  return request<{ school_code: string; status: "active" | "archived" }>(`/api/school/${schoolCode}/${action}`, "บันทึกไม่สำเร็จ", { method: "POST" });
 }
 
 export const closeSchool = (schoolCode: string) => postSchoolClosure(schoolCode, "close");

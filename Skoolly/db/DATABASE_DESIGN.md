@@ -398,7 +398,7 @@ python db/import_opec.py               # เขียนจริง
 | ตาราง | 22 ตารางใน 5 schema ตรงกับไฟล์ (ลบ `children_profiles`, `failed_jobs` และ `school_google_reviews` เมื่อ 4 พ.ย. 2569) (ไม่นับ `public.spatial_ref_sys` ของ PostGIS) |
 | งาน `pg_cron` | ยังไม่มีสักงาน |
 | ตารางที่ไม่เปิด RLS | `grade_levels`, `official_website_registry` (ไม่เปิดทั้งในไฟล์และในฐาน) ตัวแรก grant ให้แค่ `select` จึงอ่านได้อย่างเดียว ตัวสุดท้ายไม่มี grant ให้ `anon`/`authenticated` จึงเข้าผ่าน API ไม่ได้ |
-| ตารางที่ไม่มีในฐาน | ไม่มี (ไฟล์ `db/add_grade_level_aliases.sql` ลบแล้ว 5 พ.ย. 2569 เพราะไม่มีโค้ดใช้ การเรียงชั้นทำใน `microservices/pipeline/grade_years.py` และไฟล์นั้น seed รหัสหลักสูตรที่ไม่ตรงกับฐาน เช่น `SINGAPORE`, `OTHER`; ไฟล์ migration ของ `public.profiles` ลบแล้ว 4 พ.ย. 2569) |
+| ตารางที่ไม่มีในฐาน | ไม่มี (ไฟล์ seed ตารางนามแฝงระดับชั้นลบแล้ว 5 พ.ย. 2569 เพราะไม่มีโค้ดใช้ การเรียงชั้นทำใน `microservices/pipeline/grade_years.py` และไฟล์นั้น seed รหัสหลักสูตรที่ไม่ตรงกับฐาน เช่น `SINGAPORE`, `OTHER`; ไฟล์ migration ของ `public.profiles` ลบแล้ว 4 พ.ย. 2569) |
 | trigger บน `auth.users` | `on_auth_user_created` เรียก `user_data.handle_new_auth_user()` ตาม `schema.sql` (ไม่ใช่ตัวใน migration profiles ซึ่งใช้ชื่อ trigger เดียวกัน ถ้ารัน migration นั้นจะทับตัวนี้ และผู้ใช้ใหม่จะไม่ได้แถวใน `user_accounts`) |
 
 จำนวนแถวและสถานะข้อมูล:
@@ -419,7 +419,7 @@ python db/import_opec.py               # เขียนจริง
 
 ### 8.2 จุดที่ไฟล์กับฐานจริงไม่ตรงกัน และสถานะการแก้
 
-`schema.sql` เขียนให้รันซ้ำกับฐานที่มีอยู่ได้ (หัวข้อ 19 ของไฟล์มี `alter table ... add column if not exists`
+`schema.sql` เขียนให้รันซ้ำกับฐานที่มีอยู่ได้ (ในไฟล์ schema.sql หัวข้อ 19 มี `alter table ... add column if not exists`
 ไว้ตามคอลัมน์ที่เพิ่มทีหลัง) ฐานจริงต่างจากไฟล์เพราะยังไม่ได้รันไฟล์ซ้ำหลังการแก้ช่วงปลายเดือนกันยายน
 31 ต.ค. 2569 ปรับไฟล์ให้ตรงกับที่ใช้จริงแล้ว ส่วนที่ต้องเปลี่ยนในฐานรวมไว้ใน `db/migrations/2026-10-31_live_alignment.sql`
 
@@ -427,7 +427,7 @@ python db/import_opec.py               # เขียนจริง
 |---|---|---|---|
 | `version_fees.order_start`, `order_end`, `display_name` | มี | ไม่มี | ✅ ลบออกจาก `schema.sql` แล้ว `/api/public/fees` คำนวณสามค่านี้ตอนอ่านด้วย `microservices/pipeline/grade_years.py` (เรียงตามลำดับในหน้าเว็บโรงเรียนจาก `data_snapshot` แล้วแปลงชื่อชั้นเป็นสเกล 0-16) |
 | enum `fee_frequency` | มี `per_semester` | มีแล้ว | ✅ ตรงกัน |
-| `schools.is_isat_member`, `is_boarding`, `accreditations` | `not null` | nullable (มี default) | ✅ ไฟล์ถูกอยู่แล้วและเพิ่ม `alter column ... set not null` ในหัวข้อ 19 ฐานจริงเป็น `not null` แล้วหลังรัน migration |
+| `schools.is_isat_member`, `is_boarding`, `accreditations` | `not null` | nullable (มี default) | ✅ ไฟล์ถูกอยู่แล้วและเพิ่ม `alter column ... set not null` ใน schema.sql หัวข้อ 19 ฐานจริงเป็น `not null` แล้วหลังรัน migration |
 | `official_website_registry.website_url`, `source` | nullable | `not null` default `''` และ `'Manual Registry'` | ✅ แก้ไฟล์ให้ตรงกับฐานแล้ว |
 | ฟังก์ชัน `publish_version()` | สูตร `min(nullif(annual_thb, 0))` | สูตรเก่า `coalesce(annual_thb, semester_thb * 2)` | ✅ ไม่มีโค้ดเรียก ลบออกทั้งจากไฟล์และฐานจริงแล้ว เดิมใครที่มี anon key ก็เรียกผ่าน `/rest/v1/rpc/publish_version` ได้ เพราะฟังก์ชันไม่ได้จำกัดสิทธิ์ EXECUTE และรันด้วยสิทธิ์ `postgres` |
 | `schools.opec_missing_since`, `archived_at`, `archived_reason` | มี (เพิ่ม 31 ต.ค. 2569) | มี (รัน `db/migrations/2026-10-31_school_closure.sql` แล้ว) | ✅ |

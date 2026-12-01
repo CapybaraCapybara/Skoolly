@@ -57,7 +57,6 @@ export function CostCalculatorPage({
 
   // Form State
   const [calcState, setCalcState] = useState<CalculatorState>({
-    schoolName: "",
     startingGradeIndex: 0,
     durationYears: 6,
     selectedAddonIndexes: [],
@@ -79,7 +78,8 @@ export function CostCalculatorPage({
           const schools = await getSchools().catch(() => []);
           const code = schools.find((s) => s.id === initialSchoolId)?.schoolCode;
           const idx = code ? data.findIndex((d) => d.school_code === code) : -1;
-          if (!cancelled && idx >= 0) setSelectedSchoolIndex(idx);
+          // A school without published fees clears the old pick rather than showing its numbers
+          if (!cancelled) setSelectedSchoolIndex(idx >= 0 ? idx : null);
         }
       } catch (err) {
         console.error("[calculator] could not load published fees:", err);
@@ -790,7 +790,7 @@ export function CostCalculatorPage({
                                 setCalcState((p) => ({ ...p, durationYears: idx - p.startingGradeIndex + 1 }));
                               }
                             }}
-                            title={`${g.display_name || g.grade_level}\nค่าเทอม: ฿${formatCurrency(g.annual_thb, curr)}/ปี`}
+                            title={`${g.display_name || g.grade_level}\nค่าเทอม: ${formatCurrency(g.annual_thb, curr)}/ปี`}
                             className={`size-7 sm:size-8 rounded-full flex items-center justify-center transition-all cursor-pointer text-[10px] font-bold ${
                               isStart || isEnd
                                 ? "bg-warm-bronze text-white shadow-md ring-4 ring-warm-bronze/30 scale-110"
@@ -992,10 +992,10 @@ export function CostCalculatorPage({
                         )}
                       </div>
                     </div>
-                    {/* Deposit notes are the school's refund conditions */}
-                    <span className="text-[11px] text-warm-charcoal/60 mt-2 block">
-                      {item.amountUnknown || item.name === "เงินประกัน" ? item.notes : "ไม่คืนเงิน"}
-                    </span>
+                    {/* The school's own refund terms ("refundable" / "non-refundable" + notes) */}
+                    {item.notes && (
+                      <span className="text-[11px] text-warm-charcoal/60 mt-2 block">{item.notes}</span>
+                    )}
                   </div>
                 ))}
               </div>

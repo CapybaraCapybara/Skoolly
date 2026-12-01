@@ -5,19 +5,18 @@ enrich_school_gps.py จะเอาผลจากที่นี่ไปเ�
 
 แหล่งที่ใช้ (ไม่ต้องมี API key ทั้งหมด):
   opec      พิกัดที่โรงเรียนกรอกไว้ในระบบ สช.
-  website   หมุดบนเว็บไซต์ทางการ แยก origin: "school" (โรงเรียนเขียนเอง) กับ "google" (มาจาก Maps embed)
+  website   หมุดที่โรงเรียนเขียนเองบนเว็บไซต์ทางการ (origin "school") ไม่อ่านพิกัดจาก Google Maps embed
   osm       โรงเรียนใน OpenStreetMap ที่ชื่อตรงกับโรงเรียนนี้
   overture  Overture Maps places (ส่วนใหญ่คือเพจ Facebook ผ่าน Meta) แคชไว้ใน .cache รีเฟรชรายเดือน
             ด้วย DuckDB จาก S3 สาธารณะ จับคู่ด้วยโดเมนเว็บไซต์ เบอร์โทร หรือชื่อ (เพจ Facebook จับได้
             เฉพาะเมื่อเรารู้ page ID ตัวเลข — Overture ไม่เก็บชื่อเพจแบบ vanity URL)
   dopa      ข้อมูลเปิดกรมการปกครอง gis-02 (ไฟล์คงที่ reference/dopa_gis02_schools.json)
   arcgis    POI ที่ชื่อตรงกัน หรือที่อยู่ระดับบ้านเลขที่ จาก Esri ArcGIS (ใช้โหวต ไม่เก็บพิกัด)
-  area      จุดกึ่งกลางถนน/ตำบล/อำเภอ — ใช้ได้แค่เป็น Approximate และเป็นตัวตรวจ centroid
+  area      จุดกึ่งกลางตำบล/อำเภอที่จดทะเบียน — เป็นจุดอ้างอิงและตัวตรวจ centroid ไม่ใช่ candidate
 
 แต่ละ candidate เป็น dict: {lat, lon, source, kind, label}
   kind = "campus"  หมุดที่ระบุตัวโรงเรียน
          "address" บ้านเลขที่ที่ geocode ได้ (ถูกตึกบ่อย แต่ไม่ได้ยืนยันชื่อโรงเรียน)
-         "area"    พื้นที่กว้าง
 """
 
 import gzip
@@ -353,17 +352,10 @@ def opec_point(school):
     """
     The coordinate the school registered with OPEC.
 
-    fetch_opec.py keeps it in opec_latitude/opec_longitude so that overwriting
-    latitude/longitude with a better answer never loses it. Records fetched before
-    that field existed still carry it in latitude/longitude with gps_source
-    "OPEC Official".
+    fetch_opec.py keeps it in opec_latitude/opec_longitude (on every record it
+    builds) so that overwriting latitude/longitude with a better answer never loses it.
     """
-    if "opec_latitude" in school:
-        lat, lon = school.get("opec_latitude"), school.get("opec_longitude")
-    elif str(school.get("gps_source") or "").startswith("OPEC"):
-        lat, lon = school.get("latitude"), school.get("longitude")
-    else:
-        return None
+    lat, lon = school.get("opec_latitude"), school.get("opec_longitude")
     try:
         lat_f, lon_f = float(lat), float(lon)
     except (TypeError, ValueError):
@@ -380,25 +372,15 @@ def opec_point(school):
 
 # (regex, coordinate order, kind, origin)
 #
-# kind   "place"  = the marker itself; "camera" = where a Google map view is centred (for an
-#                   embed that sits 150-300 m from the marker, measured on this dataset).
+# kind   "place"  = the marker itself.
 # origin "school" = coordinates the school itself wrote: JSON-LD/meta geo, a lat,lng typed
 #                   into a map link, an OSM/Apple/Waze link. A published fact — storable.
-#        "google" = coordinates carried by a Google Maps embed or place URL, i.e. Google's own
-#                   place data. Google's Maps terms forbid copying that out for use elsewhere,
-#                   so the pipeline does not use them.
+# Coordinates inside a Google Maps embed or place URL are Google's own place data, which
+# Google's Maps terms forbid copying out, so no pattern here reads them.
 _PIN_PATTERNS = (
-    # Google place URL data segment: ...!3d<lat>!4d<lon>
-    (re.compile(r'!3d(-?\d{1,3}\.\d{4,})!4d(-?\d{1,3}\.\d{4,})'), "latlon", "place", "google"),
     # a lat,lng the school typed into a map link: maps?q=<lat>,<lon> / daddr= / destination=
     (re.compile(r'maps[^"\'\s<>]*?[?&](?:q|query|daddr|destination)='
                 r'(-?\d{1,3}\.\d{4,})(?:,|%2C)\s*(-?\d{1,3}\.\d{4,})'), "latlon", "place", "school"),
-    # Google embed viewport: ...!2d<lon>!3d<lat>...
-    (re.compile(r'!2d(-?\d{1,3}\.\d{3,})!3d(-?\d{1,3}\.\d{3,})'), "lonlat", "camera", "google"),
-    # Google place page viewport: .../@<lat>,<lon>,17z  and  ll=<lat>,<lon>
-    (re.compile(r'google\.[a-z.]+/maps[^"\'\s<>]*?@(-?\d{1,3}\.\d{4,}),(-?\d{1,3}\.\d{4,})'), "latlon", "camera", "google"),
-    (re.compile(r'google\.[a-z.]+/maps[^"\'\s<>]*?[?&](?:ll|center)=(-?\d{1,3}\.\d{4,})(?:,|%2C)\s*(-?\d{1,3}\.\d{4,})'),
-     "latlon", "camera", "google"),
     # OpenStreetMap embed / link marker
     (re.compile(r'openstreetmap\.org/[^"\'\s<>]*?marker=(-?\d{1,3}\.\d{4,})(?:,|%2C)(-?\d{1,3}\.\d{4,})'), "latlon", "place", "school"),
     (re.compile(r'openstreetmap\.org/[^"\'\s<>]*?mlat=(-?\d{1,3}\.\d{4,})&(?:amp;)?mlon=(-?\d{1,3}\.\d{4,})'), "latlon", "place", "school"),
@@ -412,7 +394,6 @@ _PIN_PATTERNS = (
 _OG_LAT = re.compile(r'(?:place:location:latitude|og:latitude)["\'][^>]*content=["\'](-?\d{1,3}\.\d{3,})', re.I)
 _OG_LON = re.compile(r'(?:place:location:longitude|og:longitude)["\'][^>]*content=["\'](-?\d{1,3}\.\d{3,})', re.I)
 _JSONLD = re.compile(r'<script[^>]*application/ld\+json[^>]*>(.*?)</script>', re.I | re.S)
-_SHORT_LINK = re.compile(r'https?://(?:maps\.app\.goo\.gl|goo\.gl/maps)/[A-Za-z0-9_-]+')
 _CONTACT_LINK = re.compile(
     r'href=["\']([^"\']*(?:contact|location|map|find-us|visit|getting-here|about|ติดต่อ|แผนที่)[^"\']*)["\']', re.I)
 
@@ -457,13 +438,12 @@ def _pins_in(text):
 def website_pins(url, max_pages=4, budget_s=15):
     """
     Map pins the school publishes on its own site: the homepage, then contact/location/about
-    pages until a pin the school wrote itself turns up, then any maps.app.goo.gl short link.
-    Returns [(lat, lon, "place"|"camera", "school"|"google")]; the caller decides which to trust.
-    None when the homepage itself did not load.
+    pages until a pin the school wrote itself turns up.
+    Returns [(lat, lon, "place", "school")]. None when the homepage itself did not load.
     """
     if not url or not str(url).startswith("http"):
         return []
-    pins, shorts, visited = [], [], set()
+    pins, visited = [], set()
     deadline = time.time() + budget_s   # one slow site must not stall the whole run
 
     def fetch(u):
@@ -473,7 +453,6 @@ def website_pins(url, max_pages=4, budget_s=15):
         r = session.get(u, timeout=(3, 6), verify=False, allow_redirects=True)
         html = unquote(r.text[:600000])
         pins.extend(_pins_in(html))
-        shorts.extend(_SHORT_LINK.findall(html))
         return r.url, html
 
     def have_school_pin():
@@ -497,21 +476,6 @@ def website_pins(url, max_pages=4, budget_s=15):
                 continue
             if have_school_pin():
                 break
-
-    # A short link resolves to a Google place URL: Google-origin, so only useful when the
-    # caller allows Google-derived pins. Still cheap, so resolve it and tag it.
-    if not any(k == "place" for _, _, k, _ in pins):
-        for short in list(dict.fromkeys(shorts))[:2]:
-            if time.time() > deadline:
-                break
-            try:
-                r = session.get(short, timeout=(3, 6), allow_redirects=True)
-                found = _pins_in(unquote(r.url)) or _pins_in(unquote(r.text[:200000]))
-                pins.extend((la, lo, k, "google") for la, lo, k, _ in found)
-                if found:
-                    break
-            except Exception:
-                continue
 
     return list(dict.fromkeys(pins))
 
@@ -662,7 +626,7 @@ def load_osm_index():
         try:
             _osm_index = json.load(io.open(OSM_CACHE, encoding="utf-8"))
         except Exception:
-            _osm_index = []   # OSM unavailable: the other sources still work
+            return []   # OSM unavailable: the other sources still work, and the next call tries again
         return _osm_index
 
 
@@ -824,8 +788,8 @@ def load_overture_index():
                 for v in r[k + "s" if k != "facebook" else "facebook"]:
                     idx[k].setdefault(v, []).append(i)
             idx["cell"].setdefault((int(r["lat"] * 10), int(r["lon"] * 10)), []).append(i)
-        _ov = idx
-        return _ov
+        _ov = idx if rows else None   # an empty index is not kept: the next call tries again
+        return idx
 
 
 def overture_matches(name_en, name_th, website, phones, facebook, near, radius_m, places=()):
@@ -879,10 +843,6 @@ GEOCODE_URL = "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServ
 # ArcGIS says what it matched in Addr_type. The score does not: it gives 89 to a
 # different school and 100 to a bare road name.
 ADDR_TYPE_ADDRESS = {"PointAddress", "Subaddress", "BuildingName"}
-ADDR_TYPE_AREA_RANK = {
-    "StreetAddress": 6, "StreetName": 5, "StreetInt": 5, "Postal": 4, "PostalExt": 4,
-    "PostalLoc": 4, "Sector": 3, "DependentLocality": 3, "Locality": 2, "SubAdmin": 1, "Admin": 0,
-}
 
 
 # The anonymous endpoint serves ~1.5 queries/s however many threads ask (measured).

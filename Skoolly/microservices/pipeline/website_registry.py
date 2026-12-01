@@ -510,7 +510,12 @@ def _bulk_health_check() -> Dict[str, Any]:
         with ThreadPoolExecutor(max_workers=20) as executor:
             future_to_code = {executor.submit(worker, t): t["school_code"] for t in targets}
             for future in as_completed(future_to_code):
-                code, status_code, is_broken, reason = future.result()
+                try:
+                    code, status_code, is_broken, reason = future.result()
+                except Exception as e:
+                    # one link that breaks the checker must not throw away the rest of the run
+                    print(f"[Health Check] {future_to_code[future]}: {e}")
+                    continue
                 results.append((code, status_code, is_broken, reason))
                 health_state["current"] = len(results)
                 health_state["percent"] = int((len(results) / total) * 100)

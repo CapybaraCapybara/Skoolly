@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { School } from "@/types";
 import { MAX_COMPARE } from "@/constants";
 import { curriculumLabel, languageLabel, schoolNames } from "@/lib/labels";
@@ -15,7 +16,8 @@ interface SchoolCardProps {
   onToggleCompare: (id: number) => void;
   onToggleFavorite: (id: number) => void;
   onSchoolClick: (id: number) => void;
-  onCompareLimitReached?: (school: School) => void;
+  /** Shown at the bottom of the card body, e.g. the favorites page's note */
+  children?: ReactNode;
 }
 
 export function SchoolCard({
@@ -25,7 +27,7 @@ export function SchoolCard({
   onToggleCompare,
   onToggleFavorite,
   onSchoolClick,
-  onCompareLimitReached,
+  children,
 }: SchoolCardProps) {
   const isCompared = compareIds.includes(school.id);
   const isFav = favorites.has(school.id);
@@ -144,26 +146,15 @@ export function SchoolCard({
           </div>
         </div>
 
-        {/* Compare */}
-        <div
-          onClick={(e) => {
-            if (compareAtLimit) {
-              e.preventDefault();
-              onCompareLimitReached?.(school);
-            }
-          }}
+        {/* Compare; past the limit the app asks which school to swap out */}
+        <label
           className="flex items-center gap-2 mt-1 text-xs select-none group cursor-pointer"
           title={compareAtLimit ? `เลือกครบ ${MAX_COMPARE} แห่งแล้ว กดเพื่อสลับกับโรงเรียนที่เลือกไว้` : undefined}
         >
           <input
             type="checkbox"
             checked={isCompared}
-            readOnly={compareAtLimit}
-            onChange={() => {
-              if (!compareAtLimit) {
-                onToggleCompare(school.id);
-              }
-            }}
+            onChange={() => onToggleCompare(school.id)}
             className="w-4 h-4 rounded accent-warm-bronze border-warm-accent cursor-pointer"
           />
           <span className={`transition-colors font-medium ${isCompared ? "text-warm-bronze font-bold" : "text-warm-charcoal/80 group-hover:text-warm-bronze"}`}>
@@ -174,7 +165,9 @@ export function SchoolCard({
               {MAX_COMPARE}/{MAX_COMPARE} · สลับ
             </span>
           )}
-        </div>
+        </label>
+
+        {children}
       </div>
     </div>
   );

@@ -11,6 +11,7 @@ import { CompareModal } from "@/components/schools/CompareModal";
 import { CompareLimitModal } from "@/components/schools/CompareLimitModal";
 import { LoginPage } from "@/pages/LoginPage";
 import { getSchools } from "@/api/schoolsApi";
+import { MAX_COMPARE } from "@/constants";
 import type { School, View } from "@/types";
 
 const AdminPage = lazy(() =>
@@ -129,9 +130,13 @@ export default function App() {
   const showAuth = useCallback((reason: string) => setAuthModal(reason), []);
 
   function toggleCompare(id: number) {
-    setCompareIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : prev.length < 3 ? [...prev, id] : prev
-    );
+    // A school past the limit asks which one to swap out, from every page that offers compare
+    if (!compareIds.includes(id) && compareIds.length >= MAX_COMPARE) {
+      const school = schools.find((s) => s.id === id);
+      if (school) setReplaceLimitSchool(school);
+      return;
+    }
+    setCompareIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }
 
   function toggleFavorite(id: number) {
@@ -144,7 +149,7 @@ export default function App() {
   }
 
   // If in admin view, render Database AdminPage in full screen
-  if (view === "admin" || view === "supabase-admin") {
+  if (view === "admin") {
     return (
       <Suspense
         fallback={
@@ -253,7 +258,6 @@ export default function App() {
         onRestrictedAction={showAuth}
         onSchoolClick={goSchool}
         onOpenCalculator={() => goCalculator()}
-        onCompareLimitReached={(school) => setReplaceLimitSchool(school)}
       />
     );
   }

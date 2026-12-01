@@ -4,20 +4,8 @@ import { getSchoolVersions, restoreSchoolVersion } from "@/api/adminApi";
 import { ConfirmActionModal } from "@/components/admin/ConfirmActionModal";
 import { VersionCompare } from "@/components/admin/VersionCompare";
 import type { SchoolVersion } from "@/types/admin";
-
-// Keys of a version's link, pin and curriculums (data_snapshot->'school', db/schema.sql school_fields)
-const FIELD_LABELS: Record<string, string> = {
-  official_website_url: "เว็บไซต์",
-  website_source: "ที่มาของเว็บไซต์",
-  website_confirmed_at: "ยืนยันเว็บไซต์เมื่อ",
-  latitude: "ละติจูด",
-  longitude: "ลองจิจูด",
-  gps_precision: "ความแม่นยำของพิกัด",
-  gps_source: "ที่มาของพิกัด",
-  curriculums: "หลักสูตร",
-  curriculums_confirmed_at: "ยืนยันหลักสูตรเมื่อ",
-  curriculums_confirmed_by: "ยืนยันหลักสูตรโดย",
-};
+import { FIELD_LABELS, show, when } from "@/components/admin/historyFormat";
+import { baht } from "@/lib/format";
 
 // diff_summary.action, and the action tag_versions() gave an audit_log row (SchoolChangeHistory) -> what was done
 export const ACTION_LABELS: Record<string, string> = {
@@ -48,22 +36,6 @@ const STATUS: Record<SchoolVersion["status"], { label: string; chip: string }> =
 };
 
 const SHOWN_AT_FIRST = 4;
-
-function when(iso: string | null): string {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleString("th-TH", {
-    day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok",
-  });
-}
-
-function show(key: string, value: unknown): string {
-  if (value === null || value === undefined || value === "") return "—";
-  if (Array.isArray(value)) return value.length ? value.join(", ") : "—";
-  if (key.endsWith("_at") && typeof value === "string") return when(value);
-  return String(value);
-}
-
-const baht = (n: number) => n.toLocaleString("th-TH", { maximumFractionDigits: 0 });
 
 /** "336,000 – 554,000 บาท/ปี", or why there is none */
 function tuition(v: SchoolVersion): string {

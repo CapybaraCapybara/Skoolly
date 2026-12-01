@@ -34,10 +34,11 @@ export function distanceKm(a: MapPoint, b: MapPoint) {
 
 interface NearbySchoolsProps {
   schools: School[];
+  loading?: boolean;
   onOpenSchool: (id: number) => void;
 }
 
-export function NearbySchools({ schools, onOpenSchool }: NearbySchoolsProps) {
+export function NearbySchools({ schools, loading, onOpenSchool }: NearbySchoolsProps) {
   const [center, setCenter] = useState<MapPoint>({ lat: EXAMPLE_LOCATION.lat, lng: EXAMPLE_LOCATION.lng });
   const [source, setSource] = useState<LocationSource>("example");
   const [radiusKm, setRadiusKm] = useState(10);
@@ -217,7 +218,9 @@ export function NearbySchools({ schools, onOpenSchool }: NearbySchoolsProps) {
 
           <div ref={listRef} className="relative flex-1 overflow-y-auto scrollbar-thin">
             {schools.length === 0 ? (
-              <p className="p-5 text-sm text-warm-charcoal/60">กำลังโหลดรายชื่อโรงเรียน…</p>
+              <p className="p-5 text-sm text-warm-charcoal/60">
+                {loading ? "กำลังโหลดรายชื่อโรงเรียน…" : "ไม่มีโรงเรียนตามตัวกรองที่เลือก"}
+              </p>
             ) : nearby.length === 0 ? (
               <p className="p-5 text-sm text-warm-charcoal/60">
                 ไม่มีโรงเรียนในระยะ {radiusKm} กม. ลองขยายรัศมี

@@ -99,21 +99,6 @@ def search_international_schools():
         per_province = list(executor.map(_search_province, PROVINCE_CODES))
     return [s for schools in per_province for s in schools if str(s.get("schoolType1")) == "7"]
 
-def fetch_opec_coordinates():
-    """
-    {school_code: (lat, lon)} for every international school, straight from OPEC's
-    search API — a single request that returns in about a second.
-
-    The GPS button uses it to recover the raw OPEC pin for records whose
-    latitude/longitude were already overwritten by an earlier run.
-    """
-    out = {}
-    for s in search_international_schools():
-        lat, lon = str(s.get("latitude") or "").strip(), str(s.get("longitude") or "").strip()
-        if lat and lon and lat not in ("0", "0.0") and lon not in ("0", "0.0"):
-            out[str(s.get("schoolCode", "")).strip()] = (lat, lon)
-    return out
-
 def build_pure_opec_record(s):
     """Transforms raw OPEC API response into standard school record (100% Pure OPEC Data)"""
     # OPEC sends null for some empty fields; "_" keys keep None, which means "request failed, keep the old value"

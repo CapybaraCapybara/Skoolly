@@ -15,6 +15,7 @@ import {
 import type { ScrapeLogRecord, PendingVersionRecord, ScraperProgressState } from "@/types/admin";
 import { getScrapeLogs, triggerBatchScrape } from "@/api/adminApi";
 import { ConfirmActionModal } from "@/components/admin/ConfirmActionModal";
+import { formatBackendTime } from "@/lib/format";
 
 interface ScraperLogsDashboardProps {
   pendingVersions?: PendingVersionRecord[];
@@ -125,48 +126,6 @@ export function ScraperLogsDashboard({
     });
   }, [logs, statusFilter, deferredSearch]);
 
-  // Handle click on View Diff / View Details
-  const handleOpenLogDiff = (log: ScrapeLogRecord) => {
-    // 1. Try to find in pending versions by version_id
-    if (log.version_id) {
-      const match = pendingVersions.find((pv) => pv.version_id === log.version_id);
-      if (match) {
-        onReviewVersion(match);
-        return;
-      }
-    }
-    // 2. Try to find by school_id or OPEC code
-    const matchBySchool = pendingVersions.find(
-      (pv) =>
-        (log.school_id && pv.school_id === log.school_id) ||
-        (log.opec_school_code && pv.opec_school_code === log.opec_school_code)
-    );
-    if (matchBySchool) {
-      onReviewVersion(matchBySchool);
-      return;
-    }
-
-    // 3. Construct a virtual PendingVersionRecord from log data for inspection
-    const virtualVersion: PendingVersionRecord = {
-      version_id: log.version_id || `log-${log.log_id}`,
-      school_id: log.school_id || "",
-      version_number: 1,
-      status: log.status === "ok" ? "published" : "pending_review",
-      source_type: "scraper",
-      confidence_score: log.status === "ok" ? 0.9 : 0.4,
-      confidence_reasoning: log.ai_reasoning || log.error_message || "ผลการ Scrape บันทึกจาก school_scrape_log",
-      scraped_page_url: log.page_scraped || log.official_website_url,
-      submitted_at: log.created_at,
-      name_th: log.name_th || "โรงเรียน",
-      name_en: log.name_en,
-      opec_school_code: log.opec_school_code,
-      fees: [],
-      extra_fees: [],
-      safety: null,
-    };
-    onReviewVersion(virtualVersion);
-  };
-
   return (
     <div className="space-y-6">
       {/* Header and Action Banner */}
@@ -177,7 +136,6 @@ export function ScraperLogsDashboard({
               <Cpu className="w-3.5 h-3.5 text-amber-600" />
               <span>Database Log Table: school_scrape_log</span>
             </span>
-            <span className="text-xs text-[#a8a29e] font-mono">290 Schools Index</span>
           </div>
           <h2 className="text-xl sm:text-2xl font-bold text-warm-charcoal tracking-tight">
             ประวัติการรัน AI & Scraper (Scrape Logs)
@@ -349,15 +307,16 @@ export function ScraperLogsDashboard({
                   const isOk = log.status === "ok";
                   const isNoTuition = log.status === "no_tuition_found";
 
-                  const dateFormatted = log.created_at
-                    ? new Date(log.created_at).toLocaleString("th-TH", {
-                        year: "numeric",
-                        month: "2-digit",
-                        day: "2-digit",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })
-                    : "—";
+                  const dateFormatted =
+                    formatBackendTime(log.created_at, {
+                      year: "numeric",
+                      month: "2-digit",
+                      day: "2-digit",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    }) ?? "—";
+                  // only the draft this run wrote, and only while it waits for review
+                  const draft = log.version_id ? pendingVersions.find((pv) => pv.version_id === log.version_id) : undefined;
 
                   return (
                     <tr key={log.log_id || idx} className="group hover:bg-[#faf7f2] transition-colors odd:bg-white even:bg-[#faf7f2]/30">
@@ -401,9 +360,9 @@ export function ScraperLogsDashboard({
                         {log.elapsed_sec ? `${log.elapsed_sec.toFixed(1)}s` : "—"}
                       </td>
                       <td className="py-3 px-3 text-xs text-[#57534e]">
-                        <div className="font-mono text-[10px] text-warm-bronze font-semibold mb-0.5">
-                          {log.ai_model || "gemini-flash-lite"}
-                        </div>
+                        {log.ai_model && (
+                          <div className="font-mono text-[10px] text-warm-bronze font-semibold mb-0.5">{log.ai_model}</div>
+                        )}
                         <p className="line-clamp-2 leading-relaxed" title={log.ai_reasoning || log.error_message || ""}>
                           {log.ai_reasoning || log.error_message || "ไม่มีบันทึกเหตุผล"}
                         </p>
@@ -422,9 +381,10 @@ export function ScraperLogsDashboard({
                       <td className="py-3 px-4 text-center whitespace-nowrap sticky right-0 bg-white group-odd:bg-white group-even:bg-[#fbf9f6] group-hover:bg-[#faf7f2] z-10 border-l border-warm-accent/60 shadow-[-4px_0_8px_-2px_rgba(0,0,0,0.06)]">
                         <button
                           type="button"
-                          onClick={() => handleOpenLogDiff(log)}
-                          className="px-3 py-1.5 rounded-full bg-warm-cream hover:bg-warm-charcoal hover:text-white border border-warm-accent text-warm-charcoal font-semibold text-xs transition-all inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
-                          title="ดูข้อมูลที่ Scrape ได้และเปรียบเทียบ Diff"
+                          onClick={() => draft && onReviewVersion(draft)}
+                          disabled={!draft}
+                          className="px-3 py-1.5 rounded-full bg-warm-cream enabled:hover:bg-warm-charcoal enabled:hover:text-white border border-warm-accent text-warm-charcoal font-semibold text-xs transition-all inline-flex items-center gap-1.5 shadow-2xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                          title={draft ? "ดูข้อมูลที่ Scrape ได้และเปรียบเทียบ Diff" : "ไม่มีร่างรอตรวจจากรอบนี้"}
                         >
                           <Eye className="w-3.5 h-3.5 text-warm-bronze" />
                           <span>ดูข้อมูล / Diff</span>
