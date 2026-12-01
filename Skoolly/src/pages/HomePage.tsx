@@ -1,13 +1,16 @@
-import { useState, useEffect, useMemo, type ReactNode } from "react";
+import { useState, useEffect, useMemo, useRef, lazy, Suspense, type ReactNode } from "react";
 import { ArrowRight, BookOpen, Calculator, Check, ChevronDown, ChevronLeft, ChevronRight, MessageSquare, Search, X } from "lucide-react";
 import { Select } from "@base-ui/react/select";
 import Hero, { type HeroStat } from "@/components/schools/Hero";
 import { SchoolCard } from "@/components/schools/SchoolCard";
 import { NoResults } from "@/components/schools/NoResults";
-import { NearbySchools, distanceKm, type Pin } from "@/components/schools/NearbySchools";
+import type { Pin } from "@/components/schools/NearbySchools";
+import { distanceKm } from "@/lib/geo";
+
+// The map (and Leaflet with it) loads on its own, after the list: it sits below the fold
+const NearbySchools = lazy(() => import("@/components/schools/NearbySchools").then((m) => ({ default: m.NearbySchools })));
 import type { School, Filters, SortKey } from "@/types";
 import { FEE_SLIDER, LEVEL_OPTIONS, SORT_OPTIONS } from "@/constants";
-import { getSchools } from "@/api/schoolsApi";
 import { schoolNames } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
@@ -24,6 +27,20 @@ function loadSavedPin(): Pin | null {
     return null;
   }
 }
+// Filters, order and page survive opening a school and coming back (this tab only)
+const BROWSE_KEY = "skoolly.browse";
+type Browse = { filters: Filters; sortBy: SortKey; page: number };
+function loadBrowse(): Browse | null {
+  try {
+    const b = JSON.parse(sessionStorage.getItem(BROWSE_KEY) ?? "null");
+    // a saved state from an older Filters shape is ignored rather than half-applied
+    if (!b || !Array.isArray(b.filters?.provinces) || !Array.isArray(b.filters?.curricula)) return null;
+    return { filters: { ...DEFAULT_FILTERS, ...b.filters }, sortBy: b.sortBy ?? "name-th", page: Number(b.page) || 1 };
+  } catch {
+    return null;
+  }
+}
+
 function savePin(pin: Pin | null) {
   try {
     if (pin) localStorage.setItem(PIN_KEY, JSON.stringify(pin));
@@ -193,6 +210,9 @@ const DEFAULT_FILTERS: Filters = {
 };
 
 interface HomePageProps {
+  /** The school list App loaded (one list for the whole site) */
+  schools: School[];
+  loadState: "loading" | "ready" | "error";
   compareIds: number[];
   favorites: Set<number>;
   onToggleCompare: (id: number) => void;
@@ -203,6 +223,8 @@ interface HomePageProps {
 }
 
 export function HomePage({
+  schools,
+  loadState,
   compareIds,
   favorites,
   onToggleCompare,
@@ -212,8 +234,9 @@ export function HomePage({
   onOpenCalculator,
 }: HomePageProps) {
   // Filters apply as soon as they change; sorting is kept separate from filtering
-  const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
-  const [sortBy, setSortBy] = useState<SortKey>("name-th");
+  const [saved] = useState(loadBrowse);
+  const [filters, setFilters] = useState<Filters>(saved?.filters ?? DEFAULT_FILTERS);
+  const [sortBy, setSortBy] = useState<SortKey>(saved?.sortBy ?? "name-th");
   // The map's pin, shared with "nearest first"; null = none
   const [pin, setPinState] = useState<Pin | null>(loadSavedPin);
   const setPin = (next: Pin | null) => {
@@ -224,19 +247,7 @@ export function HomePage({
   const pinPoint = pin?.point ?? null;
   const [locating, setLocating] = useState(false);
   const [geoError, setGeoError] = useState<string | null>(null);
-  const [schools, setSchools] = useState<School[]>([]);
-  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
-  const [currentPage, setCurrentPage] = useState<number>(1);
-
-  // ── Fetch schools from the API layer on mount ──────────────────────────────
-  useEffect(() => {
-    getSchools()
-      .then((data) => {
-        setSchools(data);
-        setLoadState("ready");
-      })
-      .catch(() => setLoadState("error"));
-  }, []);
+  const [currentPage, setCurrentPage] = useState<number>(saved?.page ?? 1);
 
   // Province and curriculum choices come from the data, so every value in the database can be picked
   const provinceOptions = useMemo(() => countOptions(schools.map((s) => (s.province ? [s.province] : []))), [schools]);
@@ -300,10 +311,21 @@ export function HomePage({
     });
   }, [schools, filters, sortBy, pinPoint]);
 
-  // Back to page 1 whenever the filters or the order change
+  // Back to page 1 when the filters or the order really change; compared with the last values rather than
+  // "first run or not", since StrictMode runs this twice on mount and would undo a restored page
+  const lastQuery = useRef({ filters, sortBy });
   useEffect(() => {
-    setCurrentPage(1);
+    if (lastQuery.current.filters !== filters || lastQuery.current.sortBy !== sortBy) setCurrentPage(1);
+    lastQuery.current = { filters, sortBy };
   }, [filters, sortBy]);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(BROWSE_KEY, JSON.stringify({ filters, sortBy, page: currentPage }));
+    } catch {
+      // storage blocked: browsing works, it just isn't remembered
+    }
+  }, [filters, sortBy, currentPage]);
 
   const setFilter = <K extends keyof Filters>(key: K, value: Filters[K]) =>
     setFilters((prev) => ({ ...prev, [key]: value }));
@@ -352,7 +374,8 @@ export function HomePage({
   };
 
   const totalPages = Math.max(1, Math.ceil(filteredSchools.length / ITEMS_PER_PAGE));
-  const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
+  // a restored page can be past the end once the list is shorter (schools closed, data still loading)
+  const startIndex = (Math.min(currentPage, totalPages) - 1) * ITEMS_PER_PAGE;
   const paginatedSchools = filteredSchools.slice(startIndex, startIndex + ITEMS_PER_PAGE);
 
   const handlePageChange = (newPage: number) => {
@@ -644,16 +667,18 @@ export function HomePage({
       {/* ── MAP ───────────────────────────────────────────────────────────── */}
       <section className="py-12 border-t border-warm-accent/60">
         <div className="max-w-6xl mx-auto px-4 sm:px-6">
-          <NearbySchools
-            schools={filteredSchools}
-            loading={loadState === "loading"}
-            onOpenSchool={onSchoolClick}
-            pin={pin}
-            onPinChange={setPin}
-            locating={locating}
-            geoError={geoError}
-            onLocate={locateMe}
-          />
+          <Suspense fallback={<div className="h-[480px] rounded-[2rem] border border-warm-accent bg-warm-cream/60" />}>
+            <NearbySchools
+              schools={filteredSchools}
+              loading={loadState === "loading"}
+              onOpenSchool={onSchoolClick}
+              pin={pin}
+              onPinChange={setPin}
+              locating={locating}
+              geoError={geoError}
+              onLocate={locateMe}
+            />
+          </Suspense>
         </div>
       </section>
 

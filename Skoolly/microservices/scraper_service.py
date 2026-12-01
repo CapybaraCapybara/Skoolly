@@ -1309,16 +1309,6 @@ def scrape_endpoint(req: ScrapeRequest):
                 "logs": logs
             }
 
-@app.post("/compensate")
-def compensate_scraper():
-    """
-    Saga Compensating Transaction:
-    Cleans up any dangling sessions and logs the abort action.
-    """
-    # Headless Playwright context exits automatically with block scope, 
-    # but we can log that we executed a scraper compensation event.
-    return {"status": "compensated", "message": "Scraper resources released and aborted state logged."}
-
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="127.0.0.1", port=8001)

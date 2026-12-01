@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import L from "leaflet";
 import type { School } from "@/types";
-import { formatTuition } from "@/components/schools/SchoolCard";
+import { formatTuition } from "@/lib/format";
 import { curriculumLabel, schoolNames } from "@/lib/labels";
 
 export interface MapPoint {
@@ -91,7 +91,9 @@ export function SchoolMap(props: SchoolMapProps) {
   const homeRef = useRef<L.Marker | null>(null);
   const circleRef = useRef<L.Circle | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
+  // the pins on the map now, and every pin made so far (a filter only adds or removes them, it doesn't rebuild)
   const pinsRef = useRef(new Map<number, { marker: L.CircleMarker; approximate: boolean }>());
+  const madeRef = useRef(new Map<number, { marker: L.CircleMarker; approximate: boolean; at: string }>());
   // Hover / selection are drawn as rings in their own pane instead of restyling and re-ordering the pins:
   // moving a pin's SVG node while it is under the pointer makes the browser drop its mouseout,
   // which left tooltips stuck open
@@ -202,20 +204,32 @@ export function SchoolMap(props: SchoolMapProps) {
       selectRingRef.current = null;
       tooltipPinRef.current = null;
       pinsRef.current.clear();
+      madeRef.current.clear();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // ── School pins ────────────────────────────────────────────────────────────
+  // Typing in the search box changes `schools` on every key: only the pins that come or go are touched
   useEffect(() => {
     const layer = layerRef.current;
     if (!layer) return;
-    layer.clearLayers();
-    pinsRef.current.clear();
+    const wanted = new Set<number>();
 
     schools.forEach((school) => {
       if (!school.coords) return;
+      wanted.add(school.id);
       const approximate = school.coords.precision === "Approximate";
+      const at = `${school.coords.lat},${school.coords.lng},${approximate}`;
+      const made = madeRef.current.get(school.id);
+      if (made && made.at === at) {
+        if (!pinsRef.current.has(school.id)) {
+          layer.addLayer(made.marker);
+          pinsRef.current.set(school.id, made);
+        }
+        return;
+      }
+      if (made) layer.removeLayer(made.marker);   // the school moved: a new pin
       const marker = L.circleMarker([school.coords.lat, school.coords.lng], pinStyle("far", approximate))
         .bindTooltip(escapeHtml(schoolNames(school).primary), { direction: "top", offset: [0, -8] })
         .bindPopup(() => popupHtml(school, propsRef.current.distances.get(school.id)), {
@@ -230,7 +244,16 @@ export function SchoolMap(props: SchoolMapProps) {
       marker.on("popupopen", () => marker.closeTooltip());
       marker.on("popupclose", () => propsRef.current.onPopupClose(school.id));
       layer.addLayer(marker);
+      madeRef.current.set(school.id, { marker, approximate, at });
       pinsRef.current.set(school.id, { marker, approximate });
+    });
+
+    pinsRef.current.forEach(({ marker }, id) => {
+      if (!wanted.has(id)) {
+        marker.closePopup();
+        layer.removeLayer(marker);
+        pinsRef.current.delete(id);
+      }
     });
   }, [schools]);
 

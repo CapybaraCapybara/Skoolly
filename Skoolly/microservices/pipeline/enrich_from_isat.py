@@ -348,6 +348,11 @@ def run_isat_enrichment(apply_to_db: bool = True, progress_callback=None) -> Dic
 
     pairs, unmatched = match_isat_to_opec(isat_schools, match_view)
     matched_count = len(pairs)
+    # The guard above counts fetched names; this one counts matches. ISAT renaming its format would fetch
+    # 150 names, match none, and the clear below would wipe every member's flag, accreditations and boarding.
+    if matched_count < 0.5 * flagged:
+        raise RuntimeError(f"จับคู่โรงเรียน ISAT ได้ {matched_count} แห่ง แต่ตอนนี้มีสมาชิก {flagged} แห่ง "
+                           "ดูผิดปกติ (รูปแบบชื่อบนหน้า ISAT อาจเปลี่ยน) จึงไม่ล้างธงสมาชิก")
 
     matched_codes = set()
     matched_results: List[Dict[str, Any]] = []
@@ -404,39 +409,41 @@ def run_isat_enrichment(apply_to_db: bool = True, progress_callback=None) -> Dic
                 with conn.cursor() as cur:
                     tag_versions(cur, "pipeline", "isat_step")
                     # ล้างธงของแถวที่ไม่อยู่ในผลจับคู่รอบนี้ (ผลผิดจากรอบก่อน หรือโรงเรียนที่ออกจากสมาคม)
+                    # updated_at and row_version come from the bump_row_version trigger
                     cur.execute("""
                         UPDATE school_data.schools
                         SET is_isat_member = FALSE,
                             isat_school_name = NULL,
                             is_boarding = FALSE,
-                            accreditations = '{}',
-                            updated_at = NOW()
+                            accreditations = '{}'
                         WHERE is_isat_member = TRUE
                           AND NOT (opec_school_code = ANY(%s));
                     """, (list(matched_codes),))
                     db_cleared = cur.rowcount
 
-                    for m in matched_results:
-                        cur.execute("""
-                            UPDATE school_data.schools
-                            SET is_isat_member = TRUE,
-                                is_boarding = %s,
-                                year_established = COALESCE(%s, year_established),
-                                accreditations = %s,
-                                isat_school_name = %s,
-                                logo_url = COALESCE(logo_url, %s),
-                                updated_at = NOW()
-                            WHERE opec_school_code = %s;
-                        """, (
-                            m["is_boarding"],
-                            m["year_established"],
-                            m["accreditations"] or [],
-                            m["isat_name"],
-                            m["logo_url"],
-                            m["school_code"],
-                        ))
-                        if cur.rowcount > 0:
-                            db_updated += 1
+                    # One pipelined batch, and only the rows whose ISAT data changed: an UPDATE of an unchanged
+                    # row would still bump updated_at and row_version and make every member look edited
+                    cur.executemany("""
+                        UPDATE school_data.schools
+                        SET is_isat_member = TRUE,
+                            is_boarding = %(boarding)s,
+                            year_established = COALESCE(%(year)s, year_established),
+                            accreditations = %(acc)s::text[],
+                            isat_school_name = %(name)s,
+                            logo_url = COALESCE(logo_url, %(logo)s)
+                        WHERE opec_school_code = %(code)s
+                          AND (is_isat_member, is_boarding, year_established, accreditations, isat_school_name, logo_url)
+                              IS DISTINCT FROM (TRUE, %(boarding)s, COALESCE(%(year)s, year_established), %(acc)s::text[],
+                                                %(name)s, COALESCE(logo_url, %(logo)s));
+                    """, [{
+                        "boarding": m["is_boarding"],
+                        "year": m["year_established"],
+                        "acc": m["accreditations"] or [],
+                        "name": m["isat_name"],
+                        "logo": m["logo_url"],
+                        "code": m["school_code"],
+                    } for m in matched_results])
+                    db_updated = max(cur.rowcount, 0)
                     conn.commit()
             log(f"บันทึกข้อมูล ISAT สู่ Supabase สำเร็จ: อัปเดต {db_updated} โรงเรียน, ล้างธงเดิม {db_cleared} โรงเรียน", 100, 100)
         except Exception as e:

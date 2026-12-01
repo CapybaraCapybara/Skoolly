@@ -443,6 +443,7 @@ def resolve_all_official_websites(update_progress):
         if code not in results_map:
             # a lookup that crashed says nothing about the link: don't let it become "no website"
             by_state["ค้นหาไม่สำเร็จ"] = by_state.get("ค้นหาไม่สำเร็จ", 0) + 1
+            s["website_check"] = ""   # no check this run: save_link_health keeps the old result and its date
             update_progress(f"ตรวจสอบเว็บไซต์ ({idx}/{total})", idx, total,
                             f"[{idx}/{total}] [รหัส: {code}] {display_name} -> ค้นหาไม่สำเร็จ ใช้ข้อมูลเดิม")
             continue

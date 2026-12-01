@@ -1,3 +1,4 @@
+import { baht } from "@/lib/format";
 /**
  * lib/calculatorUtils.ts
  * ─────────────────────────────────────────────────────────────────────────────
@@ -57,21 +58,7 @@ export interface CalculatorState {
   selectedAddonIndexes: number[];
   // Child / Sibling status
   childTier: "first_child" | "second_child";
-  currency: CurrencyCode;
 }
-
-export type CurrencyCode = "THB" | "USD" | "GBP" | "EUR" | "SGD" | "CNY";
-
-// Rates below are offline fallbacks only; loadLiveCurrencyRates() overwrites them with the
-// latest ECB reference rates when the calculator opens.
-export const CURRENCY_RATES: Record<CurrencyCode, { rate: number; symbol: string }> = {
-  THB: { rate: 1, symbol: "฿" },
-  USD: { rate: 0.029, symbol: "$" },
-  GBP: { rate: 0.023, symbol: "£" },
-  EUR: { rate: 0.027, symbol: "€" },
-  SGD: { rate: 0.038, symbol: "S$" },
-  CNY: { rate: 0.21, symbol: "¥" },
-};
 
 export interface FeeItemBreakdown {
   category: "One-Time Mandatory" | "Annual Tuition" | "Selected Campus Add-on";
@@ -106,50 +93,9 @@ export interface CalculationResult {
   yearlySchedule: YearlyScheduleRow[];
 }
 
-export interface CurrencyRateInfo {
-  live: boolean;
-  /** Date the reference rates were published (YYYY-MM-DD), null when using fallbacks */
-  date: string | null;
-}
-
-const RATES_URL = "https://api.frankfurter.dev/v1/latest";
-
-/**
- * Fetch today's THB reference rates (European Central Bank via Frankfurter, free, no key)
- * and update CURRENCY_RATES in place. Keeps the fallback rates if the request fails.
- */
-export async function loadLiveCurrencyRates(): Promise<CurrencyRateInfo> {
-  const codes = (Object.keys(CURRENCY_RATES) as CurrencyCode[]).filter((c) => c !== "THB");
-  try {
-    const res = await fetch(`${RATES_URL}?base=THB&symbols=${codes.join(",")}`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data: { date?: string; rates?: Record<string, number> } = await res.json();
-    codes.forEach((code) => {
-      const rate = data.rates?.[code];
-      if (typeof rate === "number" && rate > 0) CURRENCY_RATES[code].rate = rate;
-    });
-    return { live: true, date: data.date ?? null };
-  } catch (err) {
-    console.debug("[calculator] live exchange rates unavailable, using fallback rates:", err);
-    return { live: false, date: null };
-  }
-}
-
-/**
- * Format currency amount with symbol safely
- */
-export function formatCurrency(amountTHB: number, currency: CurrencyCode | string = "THB"): string {
-  const conf = CURRENCY_RATES[currency as CurrencyCode] || CURRENCY_RATES.THB;
-  const num = typeof amountTHB === "number" && !isNaN(amountTHB) ? amountTHB : 0;
-  const converted = num * conf.rate;
-
-  if (currency === "THB") {
-    return `${conf.symbol}${Math.round(converted).toLocaleString("en-US")}`;
-  }
-  return `${conf.symbol}${Math.round(converted).toLocaleString("en-US", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
-  })}`;
+/** Every fee is published in baht, so the calculator shows baht only */
+export function formatCurrency(amountTHB: number): string {
+  return `฿${baht(typeof amountTHB === "number" && !isNaN(amountTHB) ? amountTHB : 0)}`;
 }
 
 /**
@@ -182,7 +128,11 @@ function pickFee(school: ScrapedSchoolData | null | undefined, test: (name: stri
 export function findAdmissionFees(school?: ScrapedSchoolData | null) {
   return {
     application: pickFee(school, (n) => /application/i.test(n)),
-    entrance: pickFee(school, (n) => ENTRANCE_FEE_RE.test(n) && !RE_ENROL_RE.test(n) && !SIBLING_FEE_RE.test(n)),
+    // "Registration deposit" / "Application and Registration Fee" belong to the other cards: never count one row twice
+    entrance: pickFee(
+      school,
+      (n) => ENTRANCE_FEE_RE.test(n) && !RE_ENROL_RE.test(n) && !SIBLING_FEE_RE.test(n) && !/application|deposit/i.test(n)
+    ),
     // Sibling rows are tiers (second child, subsequent children), not grades: the first one is the second-child rate
     sibling: school?.hidden_costs?.find(
       (c) => hasAmount(c) && ENTRANCE_FEE_RE.test(c.name) && SIBLING_FEE_RE.test(c.name)
@@ -229,7 +179,8 @@ const FREQUENCY_MULTIPLIER: Partial<Record<FeeFrequency, number>> = {
 
 // Same phrases as FEE_FREQUENCY_PATTERNS in supabase_sync.py, for rows still marked unknown
 const FREQUENCY_PATTERNS: [FeeFrequency, RegExp][] = [
-  ["once", /\bonce\b|one[- ]?time|one[- ]?off|lump[- ]sum|ครั้งเดียว|แรกเข้า/i],
+  // "once a year" / "once per term" is a rate, not a one-off fee
+  ["once", /\bonce\b(?!\s+(?:a|per|each|every)\b)|one[- ]?time|one[- ]?off|lump[- ]sum|ครั้งเดียว|แรกเข้า/i],
   ["per_year", /per (?:academic |school )?year|per annum|\bannual(?:ly)?\b|\byearly\b|a year\b|ต่อปี|รายปี/i],
   ["per_semester", /(?:per|each|a|every) semester|semesterly|\/\s?semester|ต่อภาค|รายภาค/i],
   ["per_term", /(?:per|each|a|every) term\b|\btermly\b|\/\s?term\b|\bterm (?:rate|fee)|\bterm 1\b|ต่อเทอม|รายเทอม/i],

@@ -3,11 +3,8 @@ import { School } from "@/types";
 import { MAX_COMPARE } from "@/constants";
 import { curriculumLabel, languageLabel, schoolNames } from "@/lib/labels";
 import { SchoolMonogram } from "@/components/schools/SchoolMonogram";
+import { formatTuition } from "@/lib/format";
 
-export function formatTuition(n: number) {
-  if (!n || n <= 0) return "ติดต่อโรงเรียน";
-  return `฿${Math.round(n).toLocaleString("en-US")}`;
-}
 
 interface SchoolCardProps {
   school: School;

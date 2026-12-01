@@ -91,9 +91,6 @@ def orchestrate_scrape_school(req: SagaRequest):
     if code != 200 or scraper_resp.get("status") != "success" or not scraper_resp.get("result_data"):
         log_step("SCRAPER_EXECUTE", "failed", scraper_resp)
 
-        # Compensating Scraper action (cleanup browser context)
-        compensate("SCRAPER_COMPENSATE", "http://127.0.0.1:8001/compensate")
-
         return {
             "status": "saga_failed",
             "failed_at": "scraper",
@@ -116,9 +113,6 @@ def orchestrate_scrape_school(req: SagaRequest):
 
     if code != 200 or val_resp.get("status") == "failed":
         log_step("VALIDATOR_EXECUTE", "failed", val_resp)
-
-        # Compensate: Rollback Scraper
-        compensate("SCRAPER_COMPENSATE", "http://127.0.0.1:8001/compensate")
 
         return {
             "status": "saga_failed",
@@ -143,9 +137,9 @@ def orchestrate_scrape_school(req: SagaRequest):
     if code != 200 or db_resp.get("status") == "failed":
         log_step("DB_EXECUTE", "failed", db_resp)
 
-        # Compensate: delete the draft if it was saved after all (e.g. the reply timed out), then the scraper
+        # Compensate: delete the draft if it was saved after all (e.g. the reply timed out).
+        # Nothing to undo before this step: the scraper and validator write nothing
         db_undone = compensate("DB_COMPENSATE", "http://127.0.0.1:8003/compensate")
-        compensate("SCRAPER_COMPENSATE", "http://127.0.0.1:8001/compensate")
 
         return {
             "status": "saga_failed",

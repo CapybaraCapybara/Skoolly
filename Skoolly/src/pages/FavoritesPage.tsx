@@ -16,7 +16,8 @@ import {
   X,
 } from "lucide-react";
 import { School } from "@/types";
-import { formatTuition, SchoolCard } from "@/components/schools/SchoolCard";
+import { SchoolCard } from "@/components/schools/SchoolCard";
+import { formatTuition } from "@/lib/format";
 import { feeOrLast } from "@/pages/HomePage";
 import { curriculumLabel, schoolNames } from "@/lib/labels";
 

@@ -2,6 +2,7 @@ import { School } from "@/types";
 import { MAX_COMPARE } from "@/constants";
 import { curriculumLabel, schoolNames } from "@/lib/labels";
 import { SchoolMonogram } from "@/components/schools/SchoolMonogram";
+import { formatTuition } from "@/lib/format";
 
 interface CompareLimitModalProps {
   currentSchools: School[];
@@ -58,7 +59,7 @@ export function CompareLimitModal({
                     {schoolNames(s).primary}
                   </div>
                   <div className="text-[11px] text-warm-charcoal/60">
-                    {curriculumLabel(s.curriculum)} ·{s.tuitionStart > 0 ? `฿${s.tuitionStart.toLocaleString()}/ปี` : "ไม่มีข้อมูลค่าเทอม"}
+                    {curriculumLabel(s.curriculum)} ·{s.tuitionStart > 0 ? `${formatTuition(s.tuitionStart)}/ปี` : "ไม่มีข้อมูลค่าเทอม"}
                   </div>
                 </div>
               </div>

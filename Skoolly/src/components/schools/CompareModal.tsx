@@ -3,6 +3,7 @@ import { School } from "@/types";
 import { MAX_COMPARE } from "@/constants";
 import { curriculumLabel, languageLabel, schoolNames } from "@/lib/labels";
 import { SchoolMonogram } from "@/components/schools/SchoolMonogram";
+import { formatTuition } from "@/lib/format";
 
 interface CompareModalProps {
   compareIds: number[];
@@ -161,7 +162,7 @@ export function CompareModal({
                     {s.tuitionStart > 0 ? (
                       <>
                         <span className="text-base font-bold text-warm-bronze">
-                          ฿{s.tuitionStart.toLocaleString()}
+                          {formatTuition(s.tuitionStart)}
                         </span>
                         <span className="text-xs text-warm-charcoal/60 ml-1">/ปี</span>
                       </>

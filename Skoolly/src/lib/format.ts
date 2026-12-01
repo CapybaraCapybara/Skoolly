@@ -18,3 +18,6 @@ export function formatBackendTime(value: string | null | undefined, options: Int
 }
 
 export const baht = (n: number) => n.toLocaleString("th-TH", { maximumFractionDigits: 0 });
+
+/** A school's yearly tuition as the public pages show it */
+export const formatTuition = (n: number) => (!n || n <= 0 ? "ติดต่อโรงเรียน" : `฿${baht(Math.round(n))}`);

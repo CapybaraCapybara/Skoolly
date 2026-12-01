@@ -24,6 +24,7 @@ import type {
   SupabaseSchoolsResponse,
 } from "@/types";
 import { schoolInitials } from "@/lib/schoolInitials";
+import { baht } from "@/lib/format";
 
 export async function getSupabaseSchools(params?: SupabaseSchoolsFilterParams): Promise<SupabaseSchoolsResponse> {
   const query = new URLSearchParams();
@@ -234,7 +235,7 @@ export function mapSupabaseToDomainDetail(
     ? String(record.year_established)
     : "ไม่มีข้อมูล";
   const students = record.student_count
-    ? `${record.student_count.toLocaleString()} คน`
+    ? `${baht(record.student_count)} คน`
     : "ไม่มีข้อมูล";
   const teacherCount = record.teacher_count ?? null;
   const studentTeacherRatio =
@@ -260,12 +261,12 @@ export function mapSupabaseToDomainDetail(
   if (record.pub_tuition_min_thb && record.pub_tuition_min_thb > 0) {
     fees.push({
       label: "ค่าเทอมเริ่มต้น",
-      amount: `฿${record.pub_tuition_min_thb.toLocaleString()} / ปี`,
+      amount: `฿${baht(record.pub_tuition_min_thb)} / ปี`,
     });
     if (record.pub_tuition_max_thb && record.pub_tuition_max_thb > record.pub_tuition_min_thb) {
       fees.push({
         label: "ค่าเทอมสูงสุด",
-        amount: `฿${record.pub_tuition_max_thb.toLocaleString()} / ปี`,
+        amount: `฿${baht(record.pub_tuition_max_thb)} / ปี`,
       });
     }
   }

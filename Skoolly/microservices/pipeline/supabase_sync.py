@@ -23,6 +23,7 @@ from datetime import date
 from pathlib import Path
 from typing import Callable, Any, Optional
 
+from dotenv import load_dotenv
 from grade_years import year_rows
 
 try:
@@ -92,26 +93,14 @@ GRADE_LEVEL_MAP: dict[str, str] = {
 }
 
 
-def load_env_vars() -> dict[str, str]:
-    """Reads .env file without external dependencies."""
-    env_vars = {}
-    if ENV_FILE.exists():
-        for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, val = line.split("=", 1)
-            key_clean = key.strip()
-            val_clean = val.strip().strip('"').strip("'")
-            env_vars[key_clean] = val_clean
-            os.environ[key_clean] = val_clean
-    return env_vars
+# Read once at import, not on every database call; .env wins over the shell, as before.
+# Restart the service after editing .env.
+load_dotenv(ENV_FILE, override=True)
 
 
 def get_current_dsn() -> str | None:
-    """Returns DATABASE_URL from environment or .env."""
-    env_vars = load_env_vars()
-    return env_vars.get("DATABASE_URL") or os.environ.get("DATABASE_URL") or os.environ.get("SUPABASE_DATABASE_URL")
+    """Returns DATABASE_URL from .env (or the environment)."""
+    return os.environ.get("DATABASE_URL") or os.environ.get("SUPABASE_DATABASE_URL")
 
 
 def db_connect(target_dsn: str | None = None, **kwargs):
@@ -545,6 +534,44 @@ def clean(value: Any) -> str | None:
     return text or None
 
 
+# What an OPEC import writes onto an existing school. The upsert updates a row only when one of these
+# differs: an UPDATE fires bump_school_version (updated_at, row_version) and the audit log, so rewriting
+# unchanged rows made "last updated" mean "last import" (ISAT does the same check below).
+_OPEC_UPDATE_COLUMNS = [
+    ("name_th", "EXCLUDED.name_th"),
+    ("name_en", "EXCLUDED.name_en"),
+    ("official_website_url", "COALESCE(school_data.schools.official_website_url, EXCLUDED.official_website_url)"),
+    ("website_source", "COALESCE(school_data.schools.website_source, EXCLUDED.website_source)"),
+    ("opec_profile_url", "EXCLUDED.opec_profile_url"),
+    ("official_phone", "EXCLUDED.official_phone"),
+    ("official_mobile", "EXCLUDED.official_mobile"),
+    ("social_links", "EXCLUDED.social_links"),
+    ("province", "EXCLUDED.province"),
+    ("district", "EXCLUDED.district"),
+    ("subdistrict", "EXCLUDED.subdistrict"),
+    ("address", "EXCLUDED.address"),
+    ("geom", "EXCLUDED.geom"),
+    ("gps_precision", "EXCLUDED.gps_precision"),
+    ("gps_source", "EXCLUDED.gps_source"),
+    ("logo_url", "EXCLUDED.logo_url"),
+    ("level_range", "EXCLUDED.level_range"),
+    ("levels_offered", "EXCLUDED.levels_offered"),
+    ("curriculums", "CASE WHEN school_data.schools.curriculums_confirmed_at IS NOT NULL "
+                    "THEN school_data.schools.curriculums ELSE EXCLUDED.curriculums END"),
+    ("student_count", "EXCLUDED.student_count"),
+    ("teacher_count", "EXCLUDED.teacher_count"),
+    ("licensee_name", "EXCLUDED.licensee_name"),
+    ("director_name", "EXCLUDED.director_name"),
+    ("manager_name", "EXCLUDED.manager_name"),
+]
+_OPEC_UPSERT_SET = (
+    ", ".join(f"{c} = {e}" for c, e in _OPEC_UPDATE_COLUMNS)
+    # geom compared as text: geography's "=" only compares bounding boxes
+    + " WHERE (" + ", ".join(f"school_data.schools.{c}" + ("::text" if c == "geom" else "") for c, _ in _OPEC_UPDATE_COLUMNS)
+    + ") IS DISTINCT FROM (" + ", ".join(e + ("::text" if c == "geom" else "") for c, e in _OPEC_UPDATE_COLUMNS) + ")"
+)
+
+
 def execute_opec_import(
     dsn: str | None = None,
     records: list[dict[str, Any]] | None = None,
@@ -598,6 +625,7 @@ def execute_opec_import(
 
     inserted = 0
     updated = 0
+    unchanged = 0
     unmapped_curriculums: Counter[str] = Counter()
     unmapped_levels: Counter[str] = Counter()
     auto_mapped: dict[str, list[str]] = {}
@@ -679,33 +707,7 @@ def execute_opec_import(
                         %(students)s, %(teachers)s,
                         %(licensee_name)s, %(director_name)s, %(manager_name)s
                     )
-                    ON CONFLICT (opec_school_code) DO UPDATE SET
-                        name_th = EXCLUDED.name_th,
-                        name_en = EXCLUDED.name_en,
-                        official_website_url = COALESCE(school_data.schools.official_website_url, EXCLUDED.official_website_url),
-                        website_source = COALESCE(school_data.schools.website_source, EXCLUDED.website_source),
-                        opec_profile_url = EXCLUDED.opec_profile_url,
-                        official_phone = EXCLUDED.official_phone,
-                        official_mobile = EXCLUDED.official_mobile,
-                        social_links = EXCLUDED.social_links,
-                        province = EXCLUDED.province,
-                        district = EXCLUDED.district,
-                        subdistrict = EXCLUDED.subdistrict,
-                        address = EXCLUDED.address,
-                        geom = EXCLUDED.geom,
-                        gps_precision = EXCLUDED.gps_precision,
-                        gps_source = EXCLUDED.gps_source,
-                        logo_url = EXCLUDED.logo_url,
-                        level_range = EXCLUDED.level_range,
-                        levels_offered = EXCLUDED.levels_offered,
-                        curriculums = CASE WHEN school_data.schools.curriculums_confirmed_at IS NOT NULL
-                                           THEN school_data.schools.curriculums ELSE EXCLUDED.curriculums END,
-                        student_count = EXCLUDED.student_count,
-                        teacher_count = EXCLUDED.teacher_count,
-                        licensee_name = EXCLUDED.licensee_name,
-                        director_name = EXCLUDED.director_name,
-                        manager_name = EXCLUDED.manager_name,
-                        updated_at = NOW()
+                    ON CONFLICT (opec_school_code) DO UPDATE SET """ + _OPEC_UPSERT_SET + """
                     RETURNING school_id, (xmax = 0) AS is_insert
                     """,
                     {
@@ -744,10 +746,16 @@ def execute_opec_import(
                     },
                 )
                 row = cur.fetchone()
-                school_id = row["school_id"]
-                if row["is_insert"]:
+                if row is None:
+                    # nothing changed: the upsert skipped the row and returned nothing
+                    unchanged += 1
+                    school_id = cur.execute("SELECT school_id FROM school_data.schools WHERE opec_school_code = %s",
+                                            (opec_code,)).fetchone()["school_id"]
+                elif row["is_insert"]:
+                    school_id = row["school_id"]
                     inserted += 1
                 else:
+                    school_id = row["school_id"]
                     updated += 1
 
                 # 4. Initial published version (UC-12 step 5)
@@ -790,7 +798,7 @@ def execute_opec_import(
                         f"กำลังนำเข้าข้อมูลสู่ Supabase ({idx}/{total_records})...",
                         pct,
                         100,
-                        f"นำเข้าแล้ว: {idx}/{total_records} โรงเรียน (เพิ่มใหม่: {inserted}, อัปเดต: {updated})",
+                        f"นำเข้าแล้ว: {idx}/{total_records} โรงเรียน (เพิ่มใหม่: {inserted}, อัปเดต: {updated}, ไม่เปลี่ยน: {unchanged})",
                     )
 
             if dry_run:
@@ -802,7 +810,7 @@ def execute_opec_import(
         "นำเข้าข้อมูลสู่ Supabase เสร็จแล้ว" if not dry_run else "ทดลองนำเข้าเสร็จแล้ว (ยกเลิก ไม่ได้บันทึก)",
         100,
         100,
-        f"เพิ่มโรงเรียนใหม่ {inserted} แห่ง, อัปเดต {updated} แห่ง, รวม {total_records} แห่ง"
+        f"เพิ่มโรงเรียนใหม่ {inserted} แห่ง, อัปเดต {updated} แห่ง, ไม่เปลี่ยน {unchanged} แห่ง, รวม {total_records} แห่ง"
         + (" (dry run: rollback แล้ว)" if dry_run else ""),
     )
 
@@ -811,6 +819,7 @@ def execute_opec_import(
         "total": total_records,
         "inserted": inserted,
         "updated": updated,
+        "unchanged": unchanged,
         "auto_mapped_curriculums": len(auto_mapped),
         "unmapped_curriculums": len(unmapped_curriculums),
         # ระดับชั้นที่ map ไม่ลงถูก "ข้าม" ไปเลย ไม่เหมือนหลักสูตรที่ยังตกไปที่ SCHOOL_SPECIFIC
@@ -1165,17 +1174,16 @@ def update_supabase_school_names_en(schools: list[dict] | None = None, update_pr
             with db_connect(target_dsn) as conn:
                 with conn.cursor() as cur:
                     tag_versions(cur, "pipeline", "name_en_step")
-                    for params in updates:
-                        cur.execute(
-                            """
-                            UPDATE school_data.schools
-                            SET name_en = %(en)s,
-                                slug = %(slug)s,
-                                updated_at = NOW()
-                            WHERE opec_school_code = %(code)s
-                            """,
-                            params,
-                        )
+                    cur.executemany(
+                        """
+                        UPDATE school_data.schools
+                        SET name_en = %(en)s,
+                            slug = %(slug)s,
+                            updated_at = NOW()
+                        WHERE opec_school_code = %(code)s
+                        """,
+                        updates,
+                    )
                 conn.commit()
         return len(updates)
     except Exception as e:
@@ -1229,19 +1237,18 @@ def update_supabase_school_gps(schools: list[dict] | None = None, update_progres
             if updates:
                 with conn.cursor() as cur:
                     tag_versions(cur, "pipeline", "gps_step")
-                    for params in updates:
-                        cur.execute(
-                            """
-                            UPDATE school_data.schools
-                            SET geom = CASE WHEN %(lat)s::double precision IS NULL THEN NULL
-                                            ELSE st_setsrid(st_makepoint(%(lng)s::double precision, %(lat)s::double precision), 4326)::geography END,
-                                gps_precision = %(precision)s,
-                                gps_source = %(source)s,
-                                updated_at = NOW()
-                            WHERE opec_school_code = %(code)s
-                            """,
-                            params,
-                        )
+                    cur.executemany(
+                        """
+                        UPDATE school_data.schools
+                        SET geom = CASE WHEN %(lat)s::double precision IS NULL THEN NULL
+                                        ELSE st_setsrid(st_makepoint(%(lng)s::double precision, %(lat)s::double precision), 4326)::geography END,
+                            gps_precision = %(precision)s,
+                            gps_source = %(source)s,
+                            updated_at = NOW()
+                        WHERE opec_school_code = %(code)s
+                        """,
+                        updates,
+                    )
             conn.commit()
         return len(updates)
     except Exception as e:
@@ -1288,19 +1295,18 @@ def update_supabase_school_websites(schools: list[dict] | None = None, update_pr
             if updates:
                 with conn.cursor() as cur:
                     tag_versions(cur, "pipeline", "website_step")
-                    for params in updates:
-                        cur.execute(
-                            """
-                            UPDATE school_data.schools
-                            SET official_website_url = NULLIF(%(web)s, ''),
-                                website_source = COALESCE(NULLIF(%(src)s, ''), website_source),
-                                social_links = case when NULLIF(%(fb)s, '') is null then social_links
-                                                   else social_links || jsonb_build_object('facebook', %(fb)s) end,
-                                updated_at = NOW()
-                            WHERE opec_school_code = %(code)s
-                            """,
-                            params,
-                        )
+                    cur.executemany(
+                        """
+                        UPDATE school_data.schools
+                        SET official_website_url = NULLIF(%(web)s, ''),
+                            website_source = COALESCE(NULLIF(%(src)s, ''), website_source),
+                            social_links = case when NULLIF(%(fb)s, '') is null then social_links
+                                               else social_links || jsonb_build_object('facebook', %(fb)s) end,
+                            updated_at = NOW()
+                        WHERE opec_school_code = %(code)s
+                        """,
+                        updates,
+                    )
             conn.commit()
         return len(updates)
     except Exception as e:
@@ -1908,7 +1914,8 @@ def restore_school_version(school_code: str, version_id: str, expected_version_i
 # "per year (or 10,000 per semester)", and amount_thb is the first one, so the earliest
 # phrase in the text wins rather than whichever pattern is checked first.
 FEE_FREQUENCY_PATTERNS: list[tuple[str, str]] = [
-    ("once", r"\bonce\b|one[- ]?time|one[- ]?off|lump[- ]sum|ครั้งเดียว|แรกเข้า"),
+    # "once a year" / "once per term" is a rate, not a one-off fee
+    ("once", r"\bonce\b(?!\s+(?:a|per|each|every)\b)|one[- ]?time|one[- ]?off|lump[- ]sum|ครั้งเดียว|แรกเข้า"),
     ("per_year", r"per (?:academic |school )?year|per annum|\bannual(?:ly)?\b|\byearly\b|a year\b|ต่อปี|รายปี"),
     ("per_semester", r"(?:per|each|a|every) semester|semesterly|/\s?semester|ต่อภาค|รายภาค"),
     ("per_term", r"(?:per|each|a|every) term\b|\btermly\b|/\s?term\b|\bterm (?:rate|fee)|\bterm 1\b|ต่อเทอม|รายเทอม"),

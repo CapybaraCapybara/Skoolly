@@ -67,7 +67,7 @@ from website_registry import (  # type: ignore
     save_link_health,
 )
 from enrich_from_isat import run_isat_enrichment  # type: ignore
-from public_queries import fetch_published_fees, fetch_forum_posts, fetch_school_sources  # type: ignore
+from public_queries import fetch_published_fees, fetch_school_sources  # type: ignore
 
 app = FastAPI(
     title="Skoolly School Service",
@@ -130,7 +130,8 @@ scraper_state = {
     "total": 0,
     "percent": 0,
     "log": "",
-    "logs": []
+    "logs": [],
+    "edits_schools": False,   # the running job writes school rows (not just scrape drafts)
 }
 state_lock = threading.Lock()
 
@@ -185,7 +186,8 @@ def _idle_edit():
     job (and a second edit) until it has saved, or the later writer would save over the earlier one's file."""
     global _editing
     with state_lock:
-        if scraper_state["is_running"] or _editing:
+        # the bulk health check writes every link's result when it ends, over a link changed meanwhile
+        if scraper_state["is_running"] or _editing or get_health_state()["is_running"]:
             raise HTTPException(status_code=409, detail=BUSY["detail"])
         _editing = True
     try:
@@ -222,13 +224,14 @@ def _run_job(steps):
             scraper_state["is_running"] = False
 
 
-def _start_job(task, first_log, steps):
-    """Runs `steps` ([(label, fn(progress))]) in a background thread unless a job is running."""
+def _start_job(task, first_log, steps, edits_schools=True):
+    """Runs `steps` ([(label, fn(progress))]) in a background thread unless a job is running.
+    edits_schools=False for scrapes: they only write drafts, so approving drafts may go on meanwhile."""
     with state_lock:
         if scraper_state["is_running"] or _editing or get_health_state()["is_running"]:
             return JSONResponse(status_code=400, content=BUSY)
         scraper_state.update(is_running=True, task=task, current=0, total=100, percent=0, log=first_log,
-                             logs=[f"[{time.strftime('%H:%M:%S')}] {first_log}"])
+                             logs=[f"[{time.strftime('%H:%M:%S')}] {first_log}"], edits_schools=edits_schools)
     threading.Thread(target=_run_job, args=(steps,), daemon=True).start()
     return {"status": "started"}
 
@@ -595,14 +598,6 @@ def get_public_school_sources(school_code: str):
         raise HTTPException(status_code=404, detail="ไม่พบโรงเรียนนี้")
     return data
 
-@app.get("/api/public/forum/posts")
-def get_public_forum_posts(limit: int = 100):
-    """Approved forum posts with comments, plus community stats."""
-    try:
-        return fetch_forum_posts(limit=min(max(limit, 1), 500))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
 @app.get("/api/supabase/schools")
 def get_supabase_schools_endpoint(
     search: Optional[str] = None,
@@ -648,6 +643,11 @@ class ApproveVersionPayload(BaseModel):
 
 @app.post("/api/supabase/versions/{version_id}/approve")
 def post_approve_version_endpoint(version_id: str, payload: Optional[ApproveVersionPayload] = None):
+    # An OPEC import (or another school-writing job) writes curriculums from what it read when it started:
+    # approving meanwhile would be undone when the job reaches this school
+    with state_lock:
+        if scraper_state["is_running"] and scraper_state["edits_schools"]:
+            raise HTTPException(status_code=409, detail=BUSY["detail"])
     try:
         opec = {str(s.get("school_code")).strip(): s.get("curriculums") for s in get_current_schools()}
         return approve_school_version(version_id, payload.keep_live if payload else None, opec)
@@ -671,7 +671,7 @@ class ScrapeSchoolPayload(BaseModel):
 def post_scrape_school_endpoint(payload: ScrapeSchoolPayload):
     return _start_job(f"กำลัง scrape ค่าเทอม: {payload.school_name}", f"เริ่ม scrape ค่าเทอมของ {payload.school_name}",
                       [("scrape ค่าเทอม", lambda p: step_scrape_school(p, payload.school_id, payload.school_name,
-                                                                       payload.website))])
+                                                                       payload.website))], edits_schools=False)
 
 @app.get("/api/supabase/scrape-logs")
 def get_supabase_scrape_logs_endpoint(limit: int = 150, offset: int = 0):
@@ -689,7 +689,8 @@ def trigger_batch_scrape(payload: Optional[BatchScrapePayload] = None):
     return _start_job(
         "กำลังรัน Batch Scrape โรงเรียนที่มีเว็บไซต์...",
         "เริ่มกระบวนการ Scrape ข้อมูลโรงเรียนนานาชาติทั้งหมดที่มีลิงก์ทางการใน Database",
-        [("Batch Scrape Websites", lambda p: step_batch_scrape_websites(p, max_count))]
+        [("Batch Scrape Websites", lambda p: step_batch_scrape_websites(p, max_count))],
+        edits_schools=False,
     )
 
 class UpdateSchoolPayload(BaseModel):

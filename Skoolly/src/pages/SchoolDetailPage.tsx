@@ -9,7 +9,7 @@ import {
   type SchoolSources,
 } from "@/api/sourcesApi";
 import { SchoolMonogram } from "@/components/schools/SchoolMonogram";
-import { formatBackendTime } from "@/lib/format";
+import { baht, formatBackendTime } from "@/lib/format";
 import { badgeLabel, curriculumLabel, schoolNames } from "@/lib/labels";
 import {
   ACCREDITATION_KIND_LABELS,
@@ -426,7 +426,7 @@ export function SchoolDetailPage({ school, onBack, onForum, onOpenCalculator }: 
                   {[
                     ["ปีที่ก่อตั้ง", detail.founded],
                     ["นักเรียน", detail.students],
-                    ["ครู", detail.teacherCount ? `${detail.teacherCount.toLocaleString()} คน` : "ไม่มีข้อมูล"],
+                    ["ครู", detail.teacherCount ? `${baht(detail.teacherCount)} คน` : "ไม่มีข้อมูล"],
                     ["นักเรียนต่อครู", detail.studentTeacherRatio ? `${detail.studentTeacherRatio} : 1` : "ไม่มีข้อมูล"],
                     ["หลักสูตร", detail.curriculums?.length ? detail.curriculums.join(", ") : curriculumLabel(school.curriculum)],
                     ["ระดับชั้น", detail.levelRange || school.grades || "ไม่มีข้อมูล"],

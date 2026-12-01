@@ -31,9 +31,6 @@ import {
   getSchoolAvailableAddons,
   getAddonAnnualMultiplier,
   findAdmissionFees,
-  CURRENCY_RATES,
-  loadLiveCurrencyRates,
-  type CurrencyRateInfo,
 } from "@/lib/calculatorUtils";
 
 interface CostCalculatorPageProps {
@@ -47,7 +44,6 @@ export function CostCalculatorPage({
 }: CostCalculatorPageProps) {
   const [schoolsData, setSchoolsData] = useState<ScrapedSchoolData[]>([]);
   const [feesLoadState, setFeesLoadState] = useState<"loading" | "ready" | "error">("loading");
-  const [rateInfo, setRateInfo] = useState<CurrencyRateInfo>({ live: false, date: null });
   const [selectedSchoolIndex, setSelectedSchoolIndex] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [isDropdownOpen, setIsDropdownOpen] = useState<boolean>(false);
@@ -61,7 +57,6 @@ export function CostCalculatorPage({
     durationYears: 6,
     selectedAddonIndexes: [],
     childTier: "first_child",
-    currency: "THB",
   });
 
   // Published fees from the database; initialSchoolId is a schoolsApi id, matched by OPEC code
@@ -87,9 +82,6 @@ export function CostCalculatorPage({
       }
     }
     loadData();
-    loadLiveCurrencyRates().then((info) => {
-      if (!cancelled) setRateInfo(info);
-    });
     return () => {
       cancelled = true;
     };
@@ -419,8 +411,6 @@ export function CostCalculatorPage({
     window.print();
   };
 
-  const curr = calcState.currency;
-
   return (
     <div className="min-h-screen bg-warm-bg text-warm-charcoal pb-32 lg:pb-24 selection:bg-warm-bronze/20">
       {/* ── TOP HEADER / BREADCRUMB ─────────────────────────────────────────── */}
@@ -447,30 +437,6 @@ export function CostCalculatorPage({
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Currency Selector */}
-            <div className="flex items-center rounded-full border border-warm-accent bg-warm-cream p-1 shadow-2xs">
-              {(Object.keys(CURRENCY_RATES) as (keyof typeof CURRENCY_RATES)[]).map((c) => (
-                <button
-                  key={c}
-                  onClick={() => setCalcState((prev) => ({ ...prev, currency: c }))}
-                  className={`px-2.5 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${calcState.currency === c
-                    ? "bg-warm-charcoal text-white shadow-xs"
-                    : "text-warm-charcoal/60 hover:text-warm-charcoal hover:bg-warm-accent/40"
-                    }`}
-                >
-                  {c}
-                </button>
-              ))}
-            </div>
-            {calcState.currency !== "THB" && (
-              <span
-                className="hidden md:inline text-[10px] leading-tight text-warm-charcoal/50"
-                title="อัตราอ้างอิงของธนาคารกลางยุโรป (ECB) ผ่าน Frankfurter"
-              >
-                {rateInfo.live && rateInfo.date ? `อัตรา ณ ${rateInfo.date}` : "อัตราโดยประมาณ (ออฟไลน์)"}
-              </span>
-            )}
-
             <Button
               variant="outline"
               size="sm"
@@ -799,7 +765,7 @@ export function CostCalculatorPage({
                                 setCalcState((p) => ({ ...p, durationYears: idx - p.startingGradeIndex + 1 }));
                               }
                             }}
-                            title={`${g.display_name || g.grade_level}\nค่าเทอม: ${formatCurrency(g.annual_thb, curr)}/ปี`}
+                            title={`${g.display_name || g.grade_level}\nค่าเทอม: ${formatCurrency(g.annual_thb)}/ปี`}
                             className={`size-7 sm:size-8 rounded-full flex items-center justify-center transition-all cursor-pointer text-[10px] font-bold ${
                               isStart || isEnd
                                 ? "bg-warm-bronze text-white shadow-md ring-4 ring-warm-bronze/30 scale-110"
@@ -874,7 +840,7 @@ export function CostCalculatorPage({
                       {calcState.durationYears} ปี
                     </Badge>
                     <span className="text-[11px] text-warm-charcoal/60 hidden sm:inline">
-                      (ค่าเทอมปีแรก {formatCurrency(grades[calcState.startingGradeIndex]?.annual_thb || 0, curr)})
+                      (ค่าเทอมปีแรก {formatCurrency(grades[calcState.startingGradeIndex]?.annual_thb || 0)})
                     </span>
                   </div>
                 </div>
@@ -937,7 +903,7 @@ export function CostCalculatorPage({
                                     {g.grade_level}
                                   </td>
                                   <td className="py-2 px-3 text-right font-bold text-warm-charcoal">
-                                    {formatCurrency(g.annual_thb, curr)}
+                                    {formatCurrency(g.annual_thb)}
                                   </td>
                                   <td className="py-2 px-3 text-center">
                                     <button
@@ -997,7 +963,7 @@ export function CostCalculatorPage({
                             {item.amountUnknown === "by_grade" ? "ขึ้นกับชั้น" : "ติดต่อโรงเรียน"}
                           </span>
                         ) : (
-                          formatCurrency(item.unitAmountTHB, curr)
+                          formatCurrency(item.unitAmountTHB)
                         )}
                       </div>
                     </div>
@@ -1065,7 +1031,7 @@ export function CostCalculatorPage({
                             </span>
                           </div>
                           <span className="text-xs font-extrabold text-warm-bronze shrink-0">
-                            {formatCurrency(addon.amount_thb, curr)}
+                            {formatCurrency(addon.amount_thb)}
                           </span>
                         </div>
                         <div className="flex items-start justify-between text-[11px] text-warm-charcoal/60 pt-1 border-t border-warm-accent/40">
@@ -1074,7 +1040,7 @@ export function CostCalculatorPage({
                           </span>
                           {multiplier > 1 && (
                             <span className="text-warm-bronze font-semibold shrink-0 ml-2">
-                              ~{formatCurrency(annualizedCost, curr)}/ปี
+                              ~{formatCurrency(annualizedCost)}/ปี
                             </span>
                           )}
                         </div>
@@ -1122,7 +1088,7 @@ export function CostCalculatorPage({
                         {calcState.childTier === "first_child" && <Check className="size-3.5 text-warm-bronze" />}
                       </div>
                       <span className="text-[11px] text-warm-charcoal/60 mt-1">
-                        ค่าแรกเข้า {formatCurrency(siblingEntranceFees.first, curr)}
+                        ค่าแรกเข้า {formatCurrency(siblingEntranceFees.first)}
                       </span>
                     </button>
 
@@ -1137,12 +1103,12 @@ export function CostCalculatorPage({
                         <span className="text-xs font-bold text-emerald-900">บุตรคนที่สองขึ้นไป</span>
                         {siblingEntranceFees.first > siblingEntranceFees.sibling && (
                           <Badge className="bg-emerald-600 text-white text-[10px] px-1.5 py-0">
-                            ลด {formatCurrency(siblingEntranceFees.first - siblingEntranceFees.sibling, curr)}
+                            ลด {formatCurrency(siblingEntranceFees.first - siblingEntranceFees.sibling)}
                           </Badge>
                         )}
                       </div>
                       <span className="text-[11px] text-emerald-800/80 mt-1">
-                        ค่าแรกเข้า {formatCurrency(siblingEntranceFees.sibling, curr)}
+                        ค่าแรกเข้า {formatCurrency(siblingEntranceFees.sibling)}
                       </span>
                     </button>
                   </div>
@@ -1177,10 +1143,10 @@ export function CostCalculatorPage({
 
                 <div>
                   <div className="text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-white">
-                    {results ? formatCurrency(results.totalJourneyCostTHB, curr) : "฿0"}
+                    {results ? formatCurrency(results.totalJourneyCostTHB) : "฿0"}
                   </div>
                   <span className="text-xs text-white/60 mt-1 block">
-                    {currentSchool ? `${calcState.durationYears} ปีการศึกษา (${curr})` : "เลือกโรงเรียนเพื่อเริ่มคำนวณ"}
+                    {currentSchool ? `${calcState.durationYears} ปีการศึกษา` : "เลือกโรงเรียนเพื่อเริ่มคำนวณ"}
                   </span>
                 </div>
 
@@ -1191,7 +1157,7 @@ export function CostCalculatorPage({
                       ปีแรก
                     </span>
                     <span className="text-xs font-bold text-white mt-0.5 block">
-                      {results ? formatCurrency(results.year1CostTHB, curr) : "฿0"}
+                      {results ? formatCurrency(results.year1CostTHB) : "฿0"}
                     </span>
                   </div>
 
@@ -1200,7 +1166,7 @@ export function CostCalculatorPage({
                       เฉลี่ยต่อปี
                     </span>
                     <span className="text-xs font-bold text-white mt-0.5 block">
-                      {results ? formatCurrency(results.averageAnnualCostTHB, curr) : "฿0"}
+                      {results ? formatCurrency(results.averageAnnualCostTHB) : "฿0"}
                     </span>
                   </div>
 
@@ -1209,7 +1175,7 @@ export function CostCalculatorPage({
                       เฉลี่ยต่อเดือน
                     </span>
                     <span className="text-xs font-bold text-white mt-0.5 block">
-                      {results ? formatCurrency(results.monthlyEquivalentTHB, curr) : "฿0"}
+                      {results ? formatCurrency(results.monthlyEquivalentTHB) : "฿0"}
                     </span>
                   </div>
                 </div>
@@ -1302,7 +1268,7 @@ export function CostCalculatorPage({
                       </div>
                       <div className="text-right shrink-0">
                         <span className="font-bold text-warm-charcoal">
-                          {formatCurrency(item.totalAmountTHB, curr)}
+                          {formatCurrency(item.totalAmountTHB)}
                         </span>
                         <span className="text-[10px] text-warm-charcoal/50 block">
                           {item.isOneTime ? "ครั้งเดียว" : `${calcState.durationYears} ปี`}
@@ -1354,12 +1320,12 @@ export function CostCalculatorPage({
                         <dl className="mt-2 grid grid-cols-3 gap-2 text-[11px]">
                           <div>
                             <dt className="text-warm-charcoal/50">ค่าเทอม</dt>
-                            <dd className="font-medium text-warm-charcoal/80">{formatCurrency(row.tuitionTHB, curr)}</dd>
+                            <dd className="font-medium text-warm-charcoal/80">{formatCurrency(row.tuitionTHB)}</dd>
                           </div>
                           <div>
                             <dt className="text-warm-charcoal/50">แรกเข้าและบริการเสริม</dt>
                             <dd className="font-medium text-warm-charcoal/80">
-                              {formatCurrency(row.addonsTHB + row.oneTimeTHB, curr)}
+                              {formatCurrency(row.addonsTHB + row.oneTimeTHB)}
                               {row.oneTimeTHB > 0 && (
                                 <span className="inline-block whitespace-nowrap text-[9px] text-warm-bronze bg-warm-card px-1 py-0.5 rounded ml-1 border border-warm-accent">
                                   +แรกเข้า
@@ -1369,7 +1335,7 @@ export function CostCalculatorPage({
                           </div>
                           <div className="text-right">
                             <dt className="text-warm-charcoal/50">ยอดรวม</dt>
-                            <dd className="font-bold text-warm-charcoal">{formatCurrency(row.totalTHB, curr)}</dd>
+                            <dd className="font-bold text-warm-charcoal">{formatCurrency(row.totalTHB)}</dd>
                           </div>
                         </dl>
                       </div>
@@ -1388,10 +1354,10 @@ export function CostCalculatorPage({
       <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-warm-charcoal/95 backdrop-blur-md text-white border-t border-white/10 p-3 px-4 shadow-2xl flex items-center justify-between">
         <div>
           <span className="text-[10px] text-white/60 uppercase font-semibold block">
-            รวม {calcState.durationYears} ปี ({curr})
+            รวม {calcState.durationYears} ปี
           </span>
           <span className="text-base font-extrabold text-white">
-            {results ? formatCurrency(results.totalJourneyCostTHB, curr) : "฿0"}
+            {results ? formatCurrency(results.totalJourneyCostTHB) : "฿0"}
           </span>
         </div>
         <button

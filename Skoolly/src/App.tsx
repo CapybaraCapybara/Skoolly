@@ -1,15 +1,10 @@
 import { useState, useEffect, useCallback, lazy, Suspense } from "react";
 import { Navbar, type NavKey } from "@/components/layout/Navbar";
 import { HomePage } from "@/pages/HomePage";
-import { ForumPage } from "@/pages/ForumPage";
-import { SchoolDetailPage } from "@/pages/SchoolDetailPage";
-import { CostCalculatorPage } from "@/pages/CostCalculatorPage";
-import { FavoritesPage } from "@/pages/FavoritesPage";
 import { AuthModal } from "@/components/layout/AuthModal";
 import { CompareBar } from "@/components/schools/CompareBar";
 import { CompareModal } from "@/components/schools/CompareModal";
 import { CompareLimitModal } from "@/components/schools/CompareLimitModal";
-import { LoginPage } from "@/pages/LoginPage";
 import { getSchools } from "@/api/schoolsApi";
 import { MAX_COMPARE } from "@/constants";
 import type { School, View } from "@/types";
@@ -17,6 +12,12 @@ import type { School, View } from "@/types";
 const AdminPage = lazy(() =>
   import("@/pages/AdminPage").then((m) => ({ default: m.AdminPage }))
 );
+// Only the home page is in the first bundle; the others load when they are opened
+const SchoolDetailPage = lazy(() => import("@/pages/SchoolDetailPage").then((m) => ({ default: m.SchoolDetailPage })));
+const CostCalculatorPage = lazy(() => import("@/pages/CostCalculatorPage").then((m) => ({ default: m.CostCalculatorPage })));
+const FavoritesPage = lazy(() => import("@/pages/FavoritesPage").then((m) => ({ default: m.FavoritesPage })));
+const LoginPage = lazy(() => import("@/pages/LoginPage").then((m) => ({ default: m.LoginPage })));
+const ForumPage = lazy(() => import("@/pages/ForumPage").then((m) => ({ default: m.ForumPage })));
 
 function parseHashView(): View {
   if (typeof window === "undefined") return "home";
@@ -67,8 +68,9 @@ export default function App() {
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
 
-  // ── Fetch schools once at app level (used by CompareBar & SchoolDetailPage) ─
-  useEffect(() => {
+  // ── One school list for the whole site (home, detail, compare) ─────────────
+  const loadSchools = useCallback(() => {
+    setSchoolsState("loading");
     getSchools()
       .then((data) => {
         setSchools(data);
@@ -76,6 +78,13 @@ export default function App() {
       })
       .catch(() => setSchoolsState("error"));
   }, []);
+  useEffect(loadSchools, [loadSchools]);
+  // A failed load (backend restarting) is tried again on the next page change; getMergedData drops the
+  // failed promise, so this really refetches
+  useEffect(() => {
+    if (schoolsState === "error") loadSchools();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view]);
 
   const goHome = useCallback(() => {
     setView("home");
@@ -252,6 +261,8 @@ export default function App() {
   } else {
     pageContent = (
       <HomePage
+        schools={schools}
+        loadState={schoolsState}
         compareIds={compareIds}
         favorites={favorites}
         onToggleCompare={toggleCompare}
@@ -266,7 +277,9 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-50">
       {navBar}
-      {pageContent}
+      <Suspense fallback={<div className="py-32 text-center text-sm text-warm-charcoal/50">กำลังโหลด…</div>}>
+        {pageContent}
+      </Suspense>
 
       {/* ── COMPARE BAR ───────────────────────────────────────────────────── */}
       {(view === "home" || view === "favorites") && compareIds.length > 0 && (
