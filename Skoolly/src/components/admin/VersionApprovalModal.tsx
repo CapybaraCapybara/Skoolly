@@ -44,6 +44,7 @@ const ROW_TAG: Record<RowChange, [string, string]> = {
   new: ["ใหม่", "text-[#8a6a22]"],
   changed: ["เปลี่ยน", "text-[#8a6a22]"],
   gone: ["จะหาย", "text-rose-700"],
+  priceless: ["ราคาหาย", "text-rose-700"],
   same: ["เท่าเดิม", "text-[#a8a29e]"],
 };
 
@@ -133,7 +134,7 @@ export function VersionApprovalModal({
         {change("fees").kind === "loss" && taken("fees") && (
           <p className="flex items-start gap-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-800">
             <AlertTriangle className="mt-px size-3.5 shrink-0" />
-            รายการที่ขึ้นว่า “จะหาย” จะหายจากหน้าเว็บถ้ารับหมวดนี้
+            ถ้ารับหมวดนี้ รายการที่ป้ายเป็นสีแดง (“จะหาย” หรือ “ราคาหาย”) จะหายจากหน้าเว็บ
           </p>
         )}
         <Block title="ค่าเทอม (บาท/ปี)">

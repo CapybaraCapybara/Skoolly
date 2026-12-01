@@ -23,7 +23,8 @@ export interface DraftChange {
   text: string;
 }
 
-export type RowChange = "new" | "gone" | "changed" | "same";
+/** "priceless": the item stays but the draft has no amount where the live one has one, so the site loses it */
+export type RowChange = "new" | "gone" | "changed" | "priceless" | "same";
 
 /** One extra fee in the live version and/or the draft, matched by name */
 export interface ExtraRow {
@@ -45,7 +46,14 @@ export function extraRows(v: PendingVersionRecord): ExtraRow[] {
   const after = v.extra_fees ?? [];
   const rows: ExtraRow[] = after.map((e) => {
     const b = before.get(key(e.name));
-    return { name: e.name, before: b, after: e, change: !b ? "new" : extraValue(b) === extraValue(e) ? "same" : "changed" };
+    const change: RowChange = !b
+      ? "new"
+      : extraValue(b) === extraValue(e)
+        ? "same"
+        : b.amount_thb != null && e.amount_thb == null
+          ? "priceless"
+          : "changed";
+    return { name: e.name, before: b, after: e, change };
   });
   const inDraft = new Set(after.map((e) => key(e.name)));
   for (const b of v.previous_extra_fees ?? []) {
@@ -100,6 +108,7 @@ export function draftChanges(v: PendingVersionRecord): { lines: DraftChange[]; a
       ["new", count("new") ? `ค่าใช้จ่ายอื่นใหม่ ${count("new")} รายการ` : ""],
       ["new", count("changed") ? `ค่าใช้จ่ายอื่นเปลี่ยน ${count("changed")} รายการ` : ""],
       ["loss", count("gone") ? `ค่าใช้จ่ายอื่นหาย ${count("gone")} รายการ` : ""],
+      ["loss", count("priceless") ? `ค่าใช้จ่ายอื่นราคาหาย ${count("priceless")} รายการ` : ""],
     ],
     "ค่าเทอมและค่าใช้จ่ายไม่เปลี่ยน"
   );
