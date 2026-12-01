@@ -472,10 +472,6 @@ def step_batch_scrape_websites(progress, max_schools: Optional[int] = None):
 
 
 # API Routes
-@app.get("/api/schools")
-def get_schools():
-    return get_current_schools()
-
 @app.get("/api/progress")
 def get_progress():
     with state_lock:

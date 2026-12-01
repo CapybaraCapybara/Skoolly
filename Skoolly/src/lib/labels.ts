@@ -23,16 +23,7 @@ const BADGE_TH: Record<string, string> = {
   "Boarding School": "โรงเรียนประจำ",
 };
 
-const FORUM_CATEGORY_TH: Record<string, string> = {
-  All: "ทั้งหมด",
-  Review: "รีวิว",
-  Question: "คำถาม",
-  Update: "ข่าวสาร",
-  Tips: "เคล็ดลับ",
-};
-
 export const curriculumLabel = (value: string) => CURRICULUM_TH[value] ?? value;
-export const forumCategoryLabel = (value: string) => FORUM_CATEGORY_TH[value] ?? value;
 export const languageLabel = (value: string) => LANGUAGE_TH[value] ?? value;
 export const badgeLabel = (value: string) => BADGE_TH[value] ?? value;
 

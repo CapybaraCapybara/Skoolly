@@ -90,34 +90,6 @@ export interface Filters {
 
 export type SortKey = "name-th" | "name-en" | "opec" | "distance" | "students" | "fee-asc" | "fee-desc";
 
-// ─── Forum (stored in DB) ─────────────────────────────────────────────────────
-export interface Comment {
-  id: string;
-  author: string;
-  avatar: string;
-  content: string;
-  time: string;
-  likes: number;
-  liked: boolean;
-}
-
-export interface Post {
-  id: string;
-  author: string;
-  avatar: string;
-  role: string;
-  schoolTag: string | null;
-  schoolId: number | null;
-  category: "Review" | "Question" | "Update" | "Tips";
-  title: string;
-  content: string;
-  time: string;
-  likes: number;
-  liked: boolean;
-  comments: Comment[];
-  image?: string;
-}
-
 // ─── School rows from GET /api/supabase/schools (public site and admin) ──────
 export interface SupabaseSchoolRecord {
   school_id: string;
