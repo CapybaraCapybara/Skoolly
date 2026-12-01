@@ -9,19 +9,19 @@ export interface MapPoint {
   lng: number;
 }
 
-// Example location (Sukhumvit, Bangkok) until the visitor shares or picks their own
-export const EXAMPLE_LOCATION = {
-  lat: 13.7306,
-  lng: 100.5688,
-  label: "สุขุมวิท กรุงเทพฯ",
-};
+// Shown until a pin is placed: every school in the data is in Thailand
+const THAILAND_BOUNDS: L.LatLngBoundsExpression = [
+  [5.6, 97.3],
+  [20.5, 105.7],
+];
 
 export type MapSelection = { id: number; from: "map" | "list" } | null;
 
 interface SchoolMapProps {
   /** Schools to draw; ones without coordinates are skipped */
   schools: School[];
-  center: MapPoint;
+  /** null = no pin yet: Thailand is shown and a click on the map places the pin */
+  center: MapPoint | null;
   radiusKm: number;
   nearbyIds: Set<number>;
   distances: Map<number, number>;
@@ -108,12 +108,14 @@ export function SchoolMap(props: SchoolMapProps) {
     if (!el) return;
 
     const map = L.map(el, {
-      center: [center.lat, center.lng],
-      zoom: 12,
       scrollWheelZoom: true,
+      worldCopyJump: true,
       // One wheel notch = one zoom level (Leaflet's default of 60 jumps two levels per notch)
       wheelPxPerZoomLevel: 120,
     });
+    // A map without a view isn't "loaded": layers added to it (the pin's circle) aren't really on it yet,
+    // and circle.getBounds() then throws. A pin restored after a refresh is drawn on the very first render.
+    map.fitBounds(THAILAND_BOUNDS);
 
     const activePane = map.createPane("pinsActive");
     activePane.style.zIndex = "450"; // above the pins (400), below the house pin and tooltips
@@ -145,7 +147,8 @@ export function SchoolMap(props: SchoolMapProps) {
       maxZoom: 19,
     }).addTo(map);
 
-    const circle = L.circle([center.lat, center.lng], {
+    const start = center ?? { lat: 0, lng: 0 };
+    const circle = L.circle([start.lat, start.lng], {
       radius: radiusKm * 1000,
       color: GOLD,
       weight: 1.5,
@@ -153,35 +156,45 @@ export function SchoolMap(props: SchoolMapProps) {
       fillColor: GOLD,
       fillOpacity: 0.06,
       interactive: false,
-    }).addTo(map);
+    });
 
     layerRef.current = L.layerGroup().addTo(map);
 
-    const home = L.marker([center.lat, center.lng], {
+    const home = L.marker([start.lat, start.lng], {
       icon: homeIcon,
       draggable: true,
       zIndexOffset: 1000,
       title: "ลากเพื่อย้ายจุด",
-    }).addTo(map);
+    });
     home.on("drag", () => circle.setLatLng(home.getLatLng()));
     home.on("dragend", () => {
       const p = home.getLatLng();
       propsRef.current.onCenterChange({ lat: p.lat, lng: p.lng });
     });
 
-    map.on("popupopen", (e) => {
-      const button = e.popup.getElement()?.querySelector<HTMLButtonElement>("[data-open-school]");
-      button?.addEventListener("click", () => propsRef.current.onOpenSchool(Number(button.dataset.openSchool)));
+    // Without a pin, a click on the map places it; once placed it moves by dragging,
+    // so a click that only closes a popup doesn't move it
+    map.on("click", (e) => {
+      if (!propsRef.current.center) propsRef.current.onCenterChange({ lat: e.latlng.lat, lng: e.latlng.lng });
     });
+
+    // The popup's button: one listener on the map, in the capture phase because Leaflet stops clicks inside
+    // a popup from bubbling. (A listener on the button itself was lost whenever the popup re-rendered.)
+    const onPopupButton = (e: MouseEvent) => {
+      const button = (e.target as HTMLElement).closest<HTMLElement>("[data-open-school]");
+      if (button) propsRef.current.onOpenSchool(Number(button.dataset.openSchool));
+    };
+    el.addEventListener("click", onPopupButton, true);
 
     mapRef.current = map;
     homeRef.current = home;
     circleRef.current = circle;
-    map.fitBounds(circle.getBounds(), { padding: [12, 12] });
+    // the location effect below adds the pin and fits the view
 
     return () => {
       window.removeEventListener("wheel", onWindowWheel, { capture: true });
       wheelGuard.removeEventListener("wheel", onMapWheel, { capture: true });
+      el.removeEventListener("click", onPopupButton, true);
       map.remove();
       mapRef.current = null;
       layerRef.current = null;
@@ -206,8 +219,10 @@ export function SchoolMap(props: SchoolMapProps) {
       const marker = L.circleMarker([school.coords.lat, school.coords.lng], pinStyle("far", approximate))
         .bindTooltip(escapeHtml(schoolNames(school).primary), { direction: "top", offset: [0, -8] })
         .bindPopup(() => popupHtml(school, propsRef.current.distances.get(school.id)), {
-          maxWidth: 240,
+          minWidth: 260,
+          maxWidth: 280,
           offset: [0, -6],
+          className: "sk-popup-wrap",
         });
       marker.on("click", () => propsRef.current.onSelect(school.id));
       marker.on("mouseover", () => propsRef.current.onHover(school.id));
@@ -255,11 +270,17 @@ export function SchoolMap(props: SchoolMapProps) {
     const circle = circleRef.current;
     const home = homeRef.current;
     if (!map || !circle || !home) return;
-    home.setLatLng([center.lat, center.lng]);
-    circle.setLatLng([center.lat, center.lng]);
-    circle.setRadius(radiusKm * 1000);
+    containerRef.current?.classList.toggle("sk-place-pin", !center);
+    if (!center) {
+      home.remove();
+      circle.remove();
+      map.fitBounds(THAILAND_BOUNDS);
+      return;
+    }
+    home.setLatLng([center.lat, center.lng]).addTo(map);
+    circle.setLatLng([center.lat, center.lng]).setRadius(radiusKm * 1000).addTo(map);
     map.fitBounds(circle.getBounds(), { padding: [12, 12] });
-  }, [center.lat, center.lng, radiusKm]);
+  }, [center?.lat, center?.lng, radiusKm]);
 
   // ── Selection: open the popup, and fly to the school when picked from the list ─
   useEffect(() => {
@@ -287,16 +308,41 @@ export function SchoolMap(props: SchoolMapProps) {
   return <div ref={containerRef} className="w-full h-full" />;
 }
 
+// "สหราชอาณาจักร (British)" -> "British": the short name fits a chip
+export const shortCurriculum = (c: string) => c.match(/\(([^)]+)\)/)?.[1] ?? curriculumLabel(c);
+
 function popupHtml(school: School, km: number | undefined) {
-  const fee = school.tuitionStart > 0 ? `ค่าเทอมเริ่มต้น ${formatTuition(school.tuitionStart)}/ปี` : "ยังไม่เปิดเผยค่าเทอม";
-  const meta = [km != null ? formatDistance(km) : null, curriculumLabel(school.curriculum)].filter(Boolean).join(" · ");
-  const approximate =
-    school.coords?.precision === "Approximate" ? `<div class="sk-popup-note">ตำแหน่งโดยประมาณ</div>` : "";
+  const { primary, secondary } = schoolNames(school);
+  const approximate = school.coords?.precision === "Approximate";
+  const curricula = school.curricula?.length ? school.curricula : school.curriculum ? [school.curriculum] : [];
+  const chips = [
+    ...curricula.slice(0, 3).map((c) => `<span class="sk-chip">${escapeHtml(shortCurriculum(c))}</span>`),
+    curricula.length > 3 ? `<span class="sk-chip sk-chip-muted">+${curricula.length - 3}</span>` : "",
+    school.isIsatMember ? `<span class="sk-chip sk-chip-gold">ISAT</span>` : "",
+    school.isBoarding ? `<span class="sk-chip sk-chip-muted">มีหอพัก</span>` : "",
+  ].join("");
+  const where = [
+    school.location && school.location !== "-" ? escapeHtml(school.location) : "",
+    km != null ? `<b>${approximate ? "≈ " : ""}${formatDistance(km)}</b>` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const fee =
+    school.tuitionStart > 0
+      ? `<span class="sk-popup-fee-label">ค่าเทอมเริ่มต้น</span><span class="sk-popup-fee-value">${formatTuition(school.tuitionStart)}<small>/ปี</small></span>`
+      : `<span class="sk-popup-fee-label">ค่าเทอม</span><span class="sk-popup-fee-none">ยังไม่เปิดเผย</span>`;
   return `<div class="sk-popup">
-    <div class="sk-popup-name">${escapeHtml(schoolNames(school).primary)}</div>
-    <div class="sk-popup-meta">${escapeHtml(meta)}</div>
+    <div class="sk-popup-head">
+      <div class="sk-popup-mono">${escapeHtml(school.initials || primary.slice(0, 2))}</div>
+      <div class="sk-popup-title">
+        <div class="sk-popup-name">${escapeHtml(primary)}</div>
+        ${secondary ? `<div class="sk-popup-en">${escapeHtml(secondary)}</div>` : ""}
+      </div>
+    </div>
+    ${where ? `<div class="sk-popup-where">${where}</div>` : ""}
+    ${chips ? `<div class="sk-popup-chips">${chips}</div>` : ""}
     <div class="sk-popup-fee">${fee}</div>
-    ${approximate}
-    <button type="button" class="sk-popup-link" data-open-school="${school.id}">ดูโรงเรียน →</button>
+    ${approximate ? `<div class="sk-popup-note">ตำแหน่งโดยประมาณ</div>` : ""}
+    <button type="button" class="sk-popup-link" data-open-school="${school.id}">ดูรายละเอียดโรงเรียน →</button>
   </div>`;
 }

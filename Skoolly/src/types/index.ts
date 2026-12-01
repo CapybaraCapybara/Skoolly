@@ -76,10 +76,10 @@ export interface SchoolDetail {
 // ─── Filters (UI state only — not persisted) ──────────────────────────────────
 export interface Filters {
   query: string;
-  /** "" = every province */
-  province: string;
-  /** "" = every curriculum; otherwise an OPEC curriculum name */
-  curriculum: string;
+  /** [] = every province; otherwise a school in any of them */
+  provinces: string[];
+  /** [] = every curriculum; otherwise a school teaching any of these OPEC curriculum names */
+  curricula: string[];
   /** Max yearly fee in baht; null = no limit */
   maxFee: number | null;
   /** Levels the school must offer, all of them */

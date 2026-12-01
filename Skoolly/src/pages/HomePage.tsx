@@ -4,8 +4,7 @@ import { Select } from "@base-ui/react/select";
 import Hero, { type HeroStat } from "@/components/schools/Hero";
 import { SchoolCard } from "@/components/schools/SchoolCard";
 import { NoResults } from "@/components/schools/NoResults";
-import { NearbySchools, distanceKm } from "@/components/schools/NearbySchools";
-import { EXAMPLE_LOCATION } from "@/components/schools/SchoolMap";
+import { NearbySchools, distanceKm, type Pin } from "@/components/schools/NearbySchools";
 import type { School, Filters, SortKey } from "@/types";
 import { FEE_SLIDER, LEVEL_OPTIONS, SORT_OPTIONS } from "@/constants";
 import { getSchools } from "@/api/schoolsApi";
@@ -13,6 +12,26 @@ import { schoolNames } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 const ITEMS_PER_PAGE = 9;
+
+// The map's pin survives a refresh in this browser only; a bad or blocked entry just means no pin
+const PIN_KEY = "skoolly.mapPin";
+function loadSavedPin(): Pin | null {
+  try {
+    const p = JSON.parse(localStorage.getItem(PIN_KEY) ?? "null");
+    const ok = p && Number.isFinite(p.point?.lat) && Number.isFinite(p.point?.lng) && (p.source === "device" || p.source === "pin");
+    return ok ? { point: { lat: p.point.lat, lng: p.point.lng }, source: p.source, accuracyM: p.accuracyM ?? null } : null;
+  } catch {
+    return null;
+  }
+}
+function savePin(pin: Pin | null) {
+  try {
+    if (pin) localStorage.setItem(PIN_KEY, JSON.stringify(pin));
+    else localStorage.removeItem(PIN_KEY);
+  } catch {
+    // storage blocked (private window): the pin just won't come back after a refresh
+  }
+}
 
 const filterLabel = "block text-xs font-bold text-warm-charcoal/60 mb-1.5";
 const selectClass =
@@ -25,22 +44,27 @@ const optionClass =
 function CountSelect({
   label,
   allLabel,
+  unit,
   value,
   options,
   onChange,
 }: {
   label: string;
   allLabel: string;
-  value: string;
+  /** "จังหวัด" / "หลักสูตร", for "เลือกแล้ว 3 หลักสูตร" */
+  unit: string;
+  value: string[];
   options: { value: string; count: number }[];
-  onChange: (value: string) => void;
+  onChange: (value: string[]) => void;
 }) {
-  const items = [{ value: null, label: allLabel }, ...options.map((o) => ({ value: o.value, label: o.value }))];
   return (
-    <Select.Root items={items} value={value || null} onValueChange={(v) => onChange(v ?? "")}>
+    <>
+    <Select.Root multiple value={value} onValueChange={(v) => onChange(v)}>
       <Select.Label className={filterLabel}>{label}</Select.Label>
       <Select.Trigger className={cn(selectClass, "flex items-center justify-between gap-2 text-left")}>
-        <Select.Value className="truncate" />
+        <Select.Value className="truncate">
+          {(v: string[]) => (v.length === 0 ? allLabel : v.length === 1 ? v[0] : `เลือกแล้ว ${v.length} ${unit}`)}
+        </Select.Value>
         <Select.Icon>
           <ChevronDown className="size-4 shrink-0 text-warm-charcoal/60" />
         </Select.Icon>
@@ -48,12 +72,25 @@ function CountSelect({
       <Select.Portal>
         <Select.Positioner sideOffset={4} alignItemWithTrigger={false} className="z-50">
           <Select.Popup className="max-h-[min(var(--available-height),22rem)] w-(--anchor-width) overflow-y-auto rounded-xl border border-warm-accent bg-warm-cream p-1 shadow-xl">
-            <Select.Item value={null} className={optionClass}>
-              <Select.ItemText>{allLabel}</Select.ItemText>
-            </Select.Item>
+            {value.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onChange([])}
+                className="w-full cursor-pointer rounded-lg px-3 py-2 text-left text-sm font-semibold text-warm-bronze hover:bg-warm-accent/60"
+              >
+                {allLabel} (ล้างที่เลือก)
+              </button>
+            )}
             {options.map((o) => (
               <Select.Item key={o.value} value={o.value} className={optionClass}>
-                <Select.ItemText>{o.value}</Select.ItemText>
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="flex size-4 shrink-0 items-center justify-center">
+                    <Select.ItemIndicator>
+                      <Check className="size-3.5" />
+                    </Select.ItemIndicator>
+                  </span>
+                  <Select.ItemText>{o.value}</Select.ItemText>
+                </span>
                 <span className="shrink-0 tabular-nums text-warm-charcoal/50">{o.count}</span>
               </Select.Item>
             ))}
@@ -61,6 +98,28 @@ function CountSelect({
         </Select.Positioner>
       </Select.Portal>
     </Select.Root>
+    {/* Every pick stays visible, each removable on its own (a button can't sit inside the trigger button) */}
+    {value.length > 1 && (
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {value.map((v) => (
+          <span
+            key={v}
+            className="inline-flex max-w-full items-center gap-1 rounded-full border border-warm-accent bg-white py-0.5 pl-2.5 pr-1 text-xs font-medium text-warm-charcoal"
+          >
+            <span className="truncate">{v}</span>
+            <button
+              type="button"
+              onClick={() => onChange(value.filter((x) => x !== v))}
+              aria-label={`เอา ${v} ออก`}
+              className="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-warm-charcoal/50 hover:bg-warm-accent hover:text-warm-charcoal"
+            >
+              <X className="size-3" />
+            </button>
+          </span>
+        ))}
+      </div>
+    )}
+    </>
   );
 }
 
@@ -125,8 +184,8 @@ function getPageNumbers(current: number, total: number, siblings: number = 2): (
 
 const DEFAULT_FILTERS: Filters = {
   query: "",
-  province: "",
-  curriculum: "",
+  provinces: [],
+  curricula: [],
   maxFee: null,
   levels: [],
   isatOnly: false,
@@ -155,9 +214,16 @@ export function HomePage({
   // Filters apply as soon as they change; sorting is kept separate from filtering
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [sortBy, setSortBy] = useState<SortKey>("name-th");
-  const [userPos, setUserPos] = useState<{ lat: number; lng: number } | null>(null);
+  // The map's pin, shared with "nearest first"; null = none
+  const [pin, setPinState] = useState<Pin | null>(loadSavedPin);
+  const setPin = (next: Pin | null) => {
+    setPinState(next);
+    savePin(next);
+    setGeoError(null);
+  };
+  const pinPoint = pin?.point ?? null;
   const [locating, setLocating] = useState(false);
-  const [geoNote, setGeoNote] = useState<string | null>(null);
+  const [geoError, setGeoError] = useState<string | null>(null);
   const [schools, setSchools] = useState<School[]>([]);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -199,8 +265,8 @@ export function HomePage({
     const list = schools
       .filter((s) => {
         if (q && ![s.name, s.nameTh, s.location].some((t) => t?.toLowerCase().includes(q))) return false;
-        if (filters.province && s.province !== filters.province) return false;
-        if (filters.curriculum && !(s.curricula ?? []).includes(filters.curriculum)) return false;
+        if (filters.provinces.length > 0 && !filters.provinces.includes(s.province ?? "")) return false;
+        if (filters.curricula.length > 0 && !filters.curricula.some((c) => (s.curricula ?? []).includes(c))) return false;
         if (filters.levels.length > 0 && !filters.levels.every((lv) => (s.levels ?? []).includes(lv))) return false;
         // A fee filter can only vouch for schools that have published their fees
         if (filters.maxFee != null && !(s.tuitionStart > 0 && s.tuitionStart <= filters.maxFee)) return false;
@@ -209,7 +275,8 @@ export function HomePage({
         return true;
       })
       // Until the visitor shares their location, "nearest" measures from the map's example point
-      .map((s) => (sortBy === "distance" && s.coords ? { ...s, distance: distanceKm(userPos ?? EXAMPLE_LOCATION, s.coords) } : s));
+      // Without a pin, "nearest first" has nothing to measure from and falls back to name order
+      .map((s) => (sortBy === "distance" && pinPoint && s.coords ? { ...s, distance: distanceKm(pinPoint, s.coords) } : s));
 
     const NONE = Number.MAX_SAFE_INTEGER;
     return list.sort((a, b) => {
@@ -220,7 +287,7 @@ export function HomePage({
           // OPEC codes are 10-digit strings, so text order is code order; schools without one go last
           return (a.schoolCode ?? "￿").localeCompare(b.schoolCode ?? "￿");
         case "distance":
-          return (a.coords ? a.distance : NONE) - (b.coords ? b.distance : NONE) || byThaiName(a, b);
+          return (a.coords && pinPoint ? a.distance : NONE) - (b.coords && pinPoint ? b.distance : NONE) || byThaiName(a, b);
         case "students":
           return (b.studentCount ?? -1) - (a.studentCount ?? -1) || byThaiName(a, b);
         case "fee-asc":
@@ -231,7 +298,7 @@ export function HomePage({
           return byThaiName(a, b);
       }
     });
-  }, [schools, filters, sortBy, userPos]);
+  }, [schools, filters, sortBy, pinPoint]);
 
   // Back to page 1 whenever the filters or the order change
   useEffect(() => {
@@ -248,37 +315,40 @@ export function HomePage({
     );
 
   const activeFilterCount =
-    [filters.query.trim(), filters.province, filters.curriculum].filter(Boolean).length +
+    (filters.query.trim() ? 1 : 0) +
+    filters.provinces.length +
+    filters.curricula.length +
     (filters.maxFee != null ? 1 : 0) +
     filters.levels.length +
     (filters.isatOnly ? 1 : 0) +
     (filters.boardingOnly ? 1 : 0);
 
-  // "Nearest first" asks for the visitor's location the first time it is picked
-  const changeSort = (next: SortKey) => {
-    setSortBy(next);
-    setGeoNote(null);
-    if (next !== "distance" || userPos) return;
+  // One "use my location" for the map and "nearest first": the fix becomes the map's pin
+  const locateMe = () => {
     if (!("geolocation" in navigator)) {
-      setGeoNote(`เบราว์เซอร์นี้แชร์ตำแหน่งไม่ได้ จึงวัดระยะจาก${EXAMPLE_LOCATION.label}แทน`);
+      setGeoError("เบราว์เซอร์นี้แชร์ตำแหน่งไม่ได้ ปักหมุดบนแผนที่แทนได้");
       return;
     }
     setLocating(true);
+    setGeoError(null);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        setUserPos({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-        if (pos.coords.accuracy > 1000) {
-          setGeoNote(`ตำแหน่งที่เบราว์เซอร์ให้มาอาจคลาดเคลื่อนประมาณ ${(pos.coords.accuracy / 1000).toFixed(1)} กม.`);
-        }
+        setPin({ point: { lat: pos.coords.latitude, lng: pos.coords.longitude }, source: "device", accuracyM: pos.coords.accuracy });
         setLocating(false);
       },
       () => {
-        setGeoNote(`หาตำแหน่งไม่ได้ จึงวัดระยะจาก${EXAMPLE_LOCATION.label}แทน`);
+        setGeoError("หาตำแหน่งไม่ได้ ตรวจสอบว่าเบราว์เซอร์อนุญาตให้ใช้ตำแหน่ง หรือปักหมุดบนแผนที่แทน");
         setLocating(false);
       },
       // Fresh and precise: a coarse or cached fix can land kilometres away on a desktop
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
     );
+  };
+
+  // "Nearest first" asks for the visitor's location the first time it is picked without a pin
+  const changeSort = (next: SortKey) => {
+    setSortBy(next);
+    if (next === "distance" && !pinPoint && !locating) locateMe();
   };
 
   const totalPages = Math.max(1, Math.ceil(filteredSchools.length / ITEMS_PER_PAGE));
@@ -342,19 +412,24 @@ export function HomePage({
                 <CountSelect
                   label="จังหวัด"
                   allLabel="ทุกจังหวัด"
-                  value={filters.province}
+                  unit="จังหวัด"
+                  value={filters.provinces}
                   options={provinceOptions}
-                  onChange={(v) => setFilter("province", v)}
+                  onChange={(v) => setFilter("provinces", v)}
                 />
               </div>
               <div>
                 <CountSelect
                   label="หลักสูตร"
                   allLabel="ทุกหลักสูตร"
-                  value={filters.curriculum}
+                  unit="หลักสูตร"
+                  value={filters.curricula}
                   options={curriculumOptions}
-                  onChange={(v) => setFilter("curriculum", v)}
+                  onChange={(v) => setFilter("curricula", v)}
                 />
+                {filters.curricula.length > 1 && (
+                  <span className="mt-1 block text-xs text-warm-charcoal/55">แสดงโรงเรียนที่มีหลักสูตรใดหลักสูตรหนึ่งที่เลือก</span>
+                )}
               </div>
               <div>
                 <div className="mb-1.5 flex items-baseline justify-between gap-2">
@@ -460,9 +535,11 @@ export function HomePage({
                     {" · "}
                     {locating
                       ? "กำลังหาตำแหน่ง…"
-                      : userPos
-                        ? "วัดระยะจากตำแหน่งของคุณ"
-                        : `วัดระยะจาก${EXAMPLE_LOCATION.label} (ตัวอย่าง)`}
+                      : pin
+                        ? pin.source === "device"
+                          ? "วัดระยะจากตำแหน่งของคุณ"
+                          : "วัดระยะจากหมุดบนแผนที่"
+                        : "ปักหมุดบนแผนที่ด้านล่างเพื่อเรียงตามระยะ"}
                   </>
                 )}
                 {compareIds.length > 0 && <span className="text-warm-bronze font-medium"> · เลือกเปรียบเทียบ {compareIds.length} แห่ง</span>}
@@ -486,7 +563,7 @@ export function HomePage({
             </div>
           </div>
 
-          {geoNote && <p className="-mt-3 mb-5 text-sm text-warm-charcoal/60">{geoNote}</p>}
+          {sortBy === "distance" && geoError && <p className="-mt-3 mb-5 text-sm text-warm-charcoal/60">{geoError}</p>}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
             {loadState === "loading" ? (
@@ -567,7 +644,16 @@ export function HomePage({
       {/* ── MAP ───────────────────────────────────────────────────────────── */}
       <section className="py-12 border-t border-warm-accent/60">
         <div className="max-w-6xl mx-auto px-4 sm:px-6">
-          <NearbySchools schools={filteredSchools} loading={loadState === "loading"} onOpenSchool={onSchoolClick} />
+          <NearbySchools
+            schools={filteredSchools}
+            loading={loadState === "loading"}
+            onOpenSchool={onSchoolClick}
+            pin={pin}
+            onPinChange={setPin}
+            locating={locating}
+            geoError={geoError}
+            onLocate={locateMe}
+          />
         </div>
       </section>
 
