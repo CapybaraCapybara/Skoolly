@@ -191,6 +191,9 @@ export interface PendingVersionRecord {
   previous_fees?: VersionFeeItem[];
   previous_safety?: VersionSafetyData | null;
   previous_curriculums?: string[];
+  /** The live version's extra fees and facilities, to compare the draft with */
+  previous_extra_fees?: VersionExtraFeeItem[];
+  previous_facilities?: string[];
   added_curriculums?: string[]; // scraped names whose curriculum code the school did not have before
   previous_general_info?: {
     about?: string;

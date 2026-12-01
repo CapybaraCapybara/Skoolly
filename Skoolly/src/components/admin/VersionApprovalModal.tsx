@@ -1,31 +1,21 @@
-import { useState } from "react";
-import {
-  X,
-  ExternalLink,
-  CheckCircle2,
-  XCircle,
-  Coins,
-  Shield,
-  Layers,
-  Sparkles,
-  ArrowRight,
-  FileText,
-  Loader2,
-  Building,
-  Check,
-  Calendar,
-  TrendingUp,
-  TrendingDown,
-  Minus,
-  Plus,
-  BookOpen,
-  Info,
-  Building2,
-} from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { AlertTriangle, BookOpen, ChevronDown, CircleDollarSign, ExternalLink, Loader2, ShieldCheck, X } from "lucide-react";
 import type { PendingVersionRecord } from "@/types/admin";
 import type { ApprovalPart } from "@/api/adminApi";
 import { programCategoryLabel } from "@/lib/highlights";
-import { formatBackendTime } from "@/lib/format";
+import { baht, formatBackendTime } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import { SAFETY_LABELS } from "@/components/admin/VersionCompare";
+import {
+  draftChanges,
+  extraRows,
+  facilityDiff,
+  frequencyLabel,
+  SAFETY_KEYS,
+  yesNo,
+  type ChangeKind,
+  type RowChange,
+} from "@/components/admin/draftChanges";
 
 interface VersionApprovalModalProps {
   version: PendingVersionRecord | null;
@@ -38,14 +28,45 @@ interface VersionApprovalModalProps {
   isActionLoading?: boolean;
 }
 
-type TabKey = "diff" | "fees" | "curriculums" | "general" | "facilities" | "safety";
-
-// Parts an admin can turn down while approving the rest; a part turned down keeps the live data
-const APPROVAL_PARTS: [ApprovalPart, string][] = [
-  ["fees", "ค่าเทอมและค่าใช้จ่าย"],
-  ["safety", "ความปลอดภัย"],
-  ["info", "หลักสูตร ข้อมูลทั่วไป สิ่งอำนวยความสะดวก"],
+// The parts an admin approves separately; a part left out keeps what the site shows now
+const PARTS: { part: ApprovalPart; title: string; icon: ReactNode }[] = [
+  { part: "fees", title: "ค่าเทอมและค่าใช้จ่าย", icon: <CircleDollarSign className="size-4" /> },
+  { part: "safety", title: "ความปลอดภัย", icon: <ShieldCheck className="size-4" /> },
+  { part: "info", title: "หลักสูตรและสิ่งอำนวยความสะดวก", icon: <BookOpen className="size-4" /> },
 ];
+
+const KIND_TEXT: Record<ChangeKind, string> = {
+  new: "text-[#8a6a22]",
+  loss: "text-rose-700",
+  none: "text-[#a8a29e]",
+};
+const ROW_TAG: Record<RowChange, [string, string]> = {
+  new: ["ใหม่", "text-[#8a6a22]"],
+  changed: ["เปลี่ยน", "text-[#8a6a22]"],
+  gone: ["จะหาย", "text-rose-700"],
+  same: ["เท่าเดิม", "text-[#a8a29e]"],
+};
+
+const th = "pb-1.5 pr-3 text-left text-[11px] font-medium text-[#a8a29e]";
+const td = "py-1.5 pr-3 align-top";
+const dash = <span className="text-[#d6d3d1]">—</span>;
+const money = (n?: number | null) => (n != null ? baht(n) : dash);
+
+/** A titled block inside a part */
+const Block = ({ title, children }: { title: string; children: ReactNode }) => (
+  <div>
+    <h4 className="mb-1.5 text-xs font-semibold text-warm-charcoal">{title}</h4>
+    {children}
+  </div>
+);
+
+/** "แสดงอีก N รายการที่เท่าเดิม" under a table whose unchanged rows are folded */
+const MoreButton = ({ hidden, open, onClick }: { hidden: number; open: boolean; onClick: () => void }) =>
+  hidden > 0 ? (
+    <button type="button" onClick={onClick} className="mt-1 text-xs font-semibold text-warm-bronze hover:underline">
+      {open ? "ซ่อนรายการที่เท่าเดิม" : `แสดงอีก ${hidden} รายการที่เท่าเดิม`}
+    </button>
+  ) : null;
 
 export function VersionApprovalModal({
   version,
@@ -56,889 +77,376 @@ export function VersionApprovalModal({
   totalPendingCount = 0,
   isActionLoading = false,
 }: VersionApprovalModalProps) {
-  const [activeTab, setActiveTab] = useState<TabKey>("diff");
   const [turnedDown, setTurnedDown] = useState<ApprovalPart[]>([]);
+  // parts with nothing to change start closed; an admin opens them on request
+  const [opened, setOpened] = useState<Partial<Record<ApprovalPart, boolean>>>({});
+  const [showSame, setShowSame] = useState({ fees: false, extra: false });
 
   if (!version) return null;
 
-  // Calculate scraped min & max from fees if present
-  let scrapedMin: number | null = null;
-  let scrapedMax: number | null = null;
-  if (version.fees && version.fees.length > 0) {
-    const annualAmounts = version.fees
-      .map((f) => f.annual_thb || null)
-      .filter((v): v is number => v !== null && v > 0);
-    if (annualAmounts.length > 0) {
-      scrapedMin = Math.min(...annualAmounts);
-      scrapedMax = Math.max(...annualAmounts);
-    }
-  }
+  const { lines, anythingNew } = draftChanges(version);
+  const change = (p: ApprovalPart) => lines.find((l) => l.part === p)!;
 
-  // Previous min & max from previous fees or published fields
-  let prevMin: number | null = version.current_pub_min_thb ?? null;
-  let prevMax: number | null = version.current_pub_max_thb ?? null;
-  if ((!prevMin || !prevMax) && version.previous_fees && version.previous_fees.length > 0) {
-    const prevAnnualAmounts = version.previous_fees
-      .map((f) => f.annual_thb || null)
-      .filter((v): v is number => v !== null && v > 0);
-    if (prevAnnualAmounts.length > 0) {
-      prevMin = Math.min(...prevAnnualAmounts);
-      prevMax = Math.max(...prevAnnualAmounts);
-    }
-  }
-
-  const confidenceScore = version.confidence_score ? Math.round(version.confidence_score * 100) : null;
-  const isHighConfidence = confidenceScore !== null && confidenceScore >= 80;
-  const isMediumConfidence = confidenceScore !== null && confidenceScore >= 50 && confidenceScore < 80;
-
-  // Format dates
-  const formatDate = (isoString?: string | null) => formatBackendTime(isoString);
-
-  const currentDateLabel = formatDate(version.submitted_at) || "รอบล่าสุด";
-  const prevDateLabel =
-    formatDate(version.previous_submitted_at) ||
-    formatDate(version.current_pub_data_updated_at);
-  const isFirstScrape = !version.current_published_version_id && (!version.previous_fees || version.previous_fees.length === 0);
-
-  // Curriculums diff
-  const prevCurriculums: string[] =
-    version.previous_curriculums ||
-    version.current_curriculums ||
-    [];
-  const newCurriculums: string[] = version.scraped_curriculums || [];
-  // Worked out by the API from curriculum codes: "A-Level" is not new for a school already BRITISH
-  const addedCurriculums: string[] = version.added_curriculums ?? [];
-
-  // Map fees for before vs after comparison
-  const gradeFeeMap = new Map<
-    string,
-    { grade: string; prevAnnual?: number | null; newAnnual?: number | null; notes?: string | null; newNotes?: string | null }
-  >();
-
-  (version.previous_fees || []).forEach((pf) => {
-    gradeFeeMap.set(pf.grade_label, {
-      grade: pf.grade_label,
-      prevAnnual: pf.annual_thb ?? null,
-      notes: pf.notes,
-    });
-  });
-
-  (version.fees || []).forEach((nf) => {
-    const existing = gradeFeeMap.get(nf.grade_label);
-    const newAnnual = nf.annual_thb ?? null;
-    if (existing) {
-      existing.newAnnual = newAnnual;
-      existing.newNotes = nf.notes;
-    } else {
-      gradeFeeMap.set(nf.grade_label, {
-        grade: nf.grade_label,
-        newAnnual,
-        newNotes: nf.notes,
-      });
-    }
-  });
-
-  const combinedFeeRows = Array.from(gradeFeeMap.values());
-
-  // General info comparison
-  const genInfo = version.scraped_general_info || {};
-  const prevGenInfo = version.previous_general_info || {};
-
-  // Safety list comparison
-  const safetyChecklist = [
-    {
-      key: "security_guards",
-      label: "รปภ. และระบบรักษาความปลอดภัย",
-      prev: version.previous_safety?.security_guards,
-      now: version.safety?.security_guards,
-    },
-    {
-      key: "cctv_monitoring",
-      label: "กล้องวงจรปิด (CCTV)",
-      prev: version.previous_safety?.cctv_monitoring,
-      now: version.safety?.cctv_monitoring,
-    },
-    {
-      key: "nurse_medical_clinic",
-      label: "ห้องพยาบาล / แพทย์ประจำ",
-      prev: version.previous_safety?.nurse_medical_clinic,
-      now: version.safety?.nurse_medical_clinic,
-    },
-    {
-      key: "child_safeguarding_policy",
-      label: "นโยบายคุ้มครองความปลอดภัยเด็ก (Child Safeguarding)",
-      prev: version.previous_safety?.child_safeguarding_policy ?? version.current_has_safeguarding,
-      now: version.safety?.child_safeguarding_policy,
-    },
-    {
-      key: "air_quality_pm25_protocol",
-      label: "มาตรการฝุ่น PM2.5 / เครื่องฟอกอากาศ",
-      prev: version.previous_safety?.air_quality_pm25_protocol,
-      now: version.safety?.air_quality_pm25_protocol,
-    },
-    {
-      key: "visitor_access_control",
-      label: "ระบบคัดกรองผู้มาติดต่อภายนอก (Visitor Control)",
-      prev: version.previous_safety?.visitor_access_control,
-      now: version.safety?.visitor_access_control,
-    },
+  const fees = version.fees ?? [];
+  const prevFees = version.previous_fees ?? [];
+  const prevByGrade = new Map(prevFees.map((f) => [f.grade_label, f.annual_thb]));
+  const feeRows: { grade: string; before?: number | null; after?: number | null; notes?: string | null; change: RowChange }[] = [
+    ...fees.map((f) => {
+      const before = prevByGrade.get(f.grade_label);
+      const ch: RowChange = !prevByGrade.has(f.grade_label) ? "new" : before === f.annual_thb ? "same" : "changed";
+      return { grade: f.grade_label, before, after: f.annual_thb, notes: f.notes, change: ch };
+    }),
+    ...prevFees
+      .filter((p) => !fees.some((f) => f.grade_label === p.grade_label))
+      .map((p) => ({ grade: p.grade_label, before: p.annual_thb, after: null, notes: p.notes, change: "gone" as RowChange })),
   ];
+  const extras = extraRows(version);
+  const fac = facilityDiff(version);
+  const safety = version.safety ?? null;
+  const prevSafety = version.previous_safety ?? null;
+  const safetyRows = SAFETY_KEYS.filter((k) => yesNo(prevSafety?.[k]) !== "ไม่ระบุ" || yesNo(safety?.[k]) !== "ไม่ระบุ");
+  const curricula = version.scraped_curriculums ?? [];
+  const prevCurricula = version.previous_curriculums ?? version.current_curriculums ?? [];
+  const added = new Set(version.added_curriculums ?? []);
+  const programs = version.scraped_signature_programs ?? [];
+  const about = version.scraped_general_info?.about;
 
-  const handleConfirmApprove = async () => {
-    await onApprove(version.version_id, turnedDown);
+  const taken = (p: ApprovalPart) => !turnedDown.includes(p);
+  const toggle = (p: ApprovalPart) =>
+    setTurnedDown((prev) => (prev.includes(p) ? prev.filter((x) => x !== p) : [...prev, p]));
+  const isOpen = (p: ApprovalPart) => opened[p] ?? change(p).kind !== "none";
+  const takenCount = PARTS.length - turnedDown.length;
+
+  const submitted = formatBackendTime(version.submitted_at, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  const liveSince = formatBackendTime(version.previous_submitted_at ?? version.current_pub_data_updated_at);
+  const confidence = version.confidence_score != null ? Math.round(version.confidence_score * 100) : null;
+
+  // with live fees to compare against, unchanged rows fold away
+  const sameFees = prevFees.length ? feeRows.filter((r) => r.change === "same").length : 0;
+  const shownFees = showSame.fees || !prevFees.length ? feeRows : feeRows.filter((r) => r.change !== "same");
+  const sameExtras = extras.filter((r) => r.change === "same").length;
+  const shownExtras = showSame.extra ? extras : extras.filter((r) => r.change !== "same");
+
+  const bodies: Record<ApprovalPart, ReactNode> = {
+    fees: (
+      <div className="space-y-4">
+        {change("fees").kind === "loss" && taken("fees") && (
+          <p className="flex items-start gap-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-800">
+            <AlertTriangle className="mt-px size-3.5 shrink-0" />
+            รายการที่ขึ้นว่า “จะหาย” จะหายจากหน้าเว็บถ้ารับหมวดนี้
+          </p>
+        )}
+        <Block title="ค่าเทอม (บาท/ปี)">
+          {feeRows.length === 0 ? (
+            <p className="text-xs text-[#a8a29e]">ไม่มีทั้งสองฝั่ง</p>
+          ) : (
+            <>
+              {shownFees.length > 0 && (
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr>
+                      <th className={th}>ระดับชั้น</th>
+                      <th className={cn(th, "text-right")}>ใช้อยู่</th>
+                      <th className={cn(th, "text-right")}>ร่างนี้</th>
+                      <th className={cn(th, "w-16")} />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shownFees.map((r, i) => (
+                      <tr key={`${r.grade}-${i}`} className="border-t border-warm-accent/50" title={r.notes ?? undefined}>
+                        <td className={cn(td, "text-warm-charcoal")}>{r.grade}</td>
+                        <td className={cn(td, "text-right tabular-nums text-[#a8a29e]")}>{money(r.before)}</td>
+                        <td className={cn(td, "text-right font-semibold tabular-nums text-warm-charcoal")}>{money(r.after)}</td>
+                        <td className={cn(td, "text-right text-[11px]", ROW_TAG[r.change][1])}>{ROW_TAG[r.change][0]}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+              <MoreButton hidden={sameFees} open={showSame.fees} onClick={() => setShowSame((s) => ({ ...s, fees: !s.fees }))} />
+            </>
+          )}
+        </Block>
+
+        <Block title="ค่าใช้จ่ายอื่น (บาท)">
+          {extras.length === 0 ? (
+            <p className="text-xs text-[#a8a29e]">ไม่มีทั้งสองฝั่ง</p>
+          ) : (
+            <>
+              {shownExtras.length > 0 && (
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr>
+                      <th className={th}>รายการ</th>
+                      <th className={cn(th, "text-right")}>ใช้อยู่</th>
+                      <th className={cn(th, "text-right")}>ร่างนี้</th>
+                      <th className={cn(th, "w-16")} />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shownExtras.map((r, i) => {
+                      const e = r.after ?? r.before!;
+                      const freqChanged = r.before && r.after && r.before.frequency !== r.after.frequency;
+                      return (
+                        <tr key={`${r.name}-${i}`} className="border-t border-warm-accent/50" title={e.notes ?? undefined}>
+                          <td className={cn(td, "text-warm-charcoal")}>
+                            {r.name}
+                            <span className={cn("ml-1.5 text-[11px]", freqChanged ? "text-[#8a6a22]" : "text-[#a8a29e]")}>
+                              {freqChanged ? `${frequencyLabel(r.before!.frequency)} → ${frequencyLabel(r.after!.frequency)}` : frequencyLabel(e.frequency)}
+                            </span>
+                          </td>
+                          <td className={cn(td, "text-right tabular-nums text-[#a8a29e]")}>{r.before ? money(r.before.amount_thb) : dash}</td>
+                          <td className={cn(td, "text-right font-semibold tabular-nums text-warm-charcoal")}>
+                            {r.after ? money(r.after.amount_thb) : dash}
+                          </td>
+                          <td className={cn(td, "text-right text-[11px]", ROW_TAG[r.change][1])}>{ROW_TAG[r.change][0]}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+              <MoreButton hidden={sameExtras} open={showSame.extra} onClick={() => setShowSame((s) => ({ ...s, extra: !s.extra }))} />
+            </>
+          )}
+        </Block>
+      </div>
+    ),
+
+    safety: (
+      <div className="space-y-3">
+        {safetyRows.length === 0 ? (
+          <p className="text-xs text-[#a8a29e]">ทั้งข้อมูลที่ใช้อยู่และร่างนี้ไม่ระบุสักหัวข้อ</p>
+        ) : (
+          <table className="w-full text-sm">
+            <thead>
+              <tr>
+                <th className={th}>หัวข้อ</th>
+                <th className={cn(th, "w-20")}>ใช้อยู่</th>
+                <th className={cn(th, "w-20")}>ร่างนี้</th>
+              </tr>
+            </thead>
+            <tbody>
+              {safetyRows.map((k) => {
+                const before = yesNo(prevSafety?.[k]);
+                const after = yesNo(safety?.[k]);
+                return (
+                  <tr key={k} className="border-t border-warm-accent/50">
+                    <td className={cn(td, "text-warm-charcoal")}>{SAFETY_LABELS[k]}</td>
+                    <td className={cn(td, "text-[#a8a29e]")}>{before}</td>
+                    <td className={cn(td, "font-semibold", before !== after ? "text-[#8a6a22]" : "text-warm-charcoal")}>{after}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+        {safety?.policy_url && (
+          <a href={safety.policy_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-semibold text-warm-bronze hover:underline">
+            <ExternalLink className="size-3.5" />
+            หน้านโยบายของโรงเรียน
+          </a>
+        )}
+      </div>
+    ),
+
+    info: (
+      <div className="space-y-4">
+        <Block title="หลักสูตร">
+          <div className="grid gap-x-3 gap-y-1 text-xs sm:grid-cols-[3.5rem_1fr]">
+            <span className="text-[#a8a29e]">ใช้อยู่</span>
+            <span className="text-[#57534e]">{prevCurricula.length ? prevCurricula.join(", ") : "—"}</span>
+            <span className="text-[#a8a29e]">ร่างนี้</span>
+            <span className="text-warm-charcoal">
+              {curricula.length
+                ? curricula.map((c, i) => (
+                    <span key={c}>
+                      {i > 0 && ", "}
+                      <span className={added.has(c) ? "font-semibold text-[#8a6a22]" : ""}>
+                        {c}
+                        {added.has(c) && " (ใหม่)"}
+                      </span>
+                    </span>
+                  ))
+                : "—"}
+            </span>
+          </div>
+        </Block>
+
+        {fac.added.length + fac.removed.length + fac.kept.length > 0 && (
+          <Block title="สิ่งอำนวยความสะดวก">
+            <div className="flex flex-wrap gap-1.5 text-xs">
+              {fac.added.map((f) => (
+                <span key={f} className="rounded-full border border-warm-bronze/60 bg-warm-bronze/10 px-2.5 py-0.5 font-semibold text-[#8a6a22]">
+                  + {f}
+                </span>
+              ))}
+              {fac.removed.map((f) => (
+                <span key={f} className="rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-rose-700 line-through" title="จะหายจากหน้าเว็บ">
+                  {f}
+                </span>
+              ))}
+              {fac.kept.map((f) => (
+                <span key={f} className="rounded-full border border-warm-accent px-2.5 py-0.5 text-[#78716c]">
+                  {f}
+                </span>
+              ))}
+            </div>
+          </Block>
+        )}
+
+        {programs.length > 0 && (
+          <Block title="โปรแกรมเด่น">
+            <ul className="space-y-1.5 text-xs">
+              {programs.map((p, i) => (
+                // the scraper checked the quote is on the page; it shows on hover for the admin to check it fits
+                <li key={`${p.name}-${i}`} title={p.evidence ? `“${p.evidence}”` : undefined}>
+                  <span className="font-semibold text-warm-charcoal">{p.name}</span>
+                  <span className="text-[#a8a29e]"> · {programCategoryLabel(p.category)}</span>
+                  {p.description && <span className="text-[#57534e]"> — {p.description}</span>}
+                </li>
+              ))}
+            </ul>
+          </Block>
+        )}
+
+        {about && (
+          <details className="text-xs">
+            <summary className="cursor-pointer font-semibold text-warm-charcoal">คำอธิบายโรงเรียนที่อ่านได้</summary>
+            <p className="mt-1.5 whitespace-pre-line leading-relaxed text-[#57534e]">{about}</p>
+          </details>
+        )}
+      </div>
+    ),
   };
-  const togglePart = (part: ApprovalPart) =>
-    setTurnedDown((prev) => (prev.includes(part) ? prev.filter((p) => p !== part) : [...prev, part]));
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-warm-charcoal/65 backdrop-blur-xs overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-warm-charcoal/60 p-3 backdrop-blur-xs sm:p-6"
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-6xl bg-warm-cream border border-[#e5dcce] rounded-[2rem] shadow-2xl overflow-hidden my-6 flex flex-col max-h-[92vh]"
+        className="relative my-6 flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-[1.75rem] border border-warm-accent bg-warm-bg shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Modal Header */}
-        <div className="bg-warm-charcoal text-white p-5 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shrink-0">
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="px-2.5 py-0.5 rounded-full bg-amber-400 text-warm-charcoal text-[11px] font-bold uppercase tracking-wider">
-                ร่างฉบับที่ {version.version_number} (Scraped Draft)
-              </span>
-              <span className="px-2.5 py-0.5 rounded-full bg-white/10 text-white/80 text-[11px] font-mono">
-                {version.opec_school_code || version.school_id.substring(0, 8)}
-              </span>
-              {version.province && (
-                <span className="px-2.5 py-0.5 rounded-full bg-white/10 text-white/80 text-[11px]">
-                  📍 {version.province} {version.district ? `(${version.district})` : ""}
+        {/* Header */}
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-warm-accent bg-white px-5 py-4 sm:px-6">
+          <div className="min-w-0">
+            <h2 className="text-lg font-bold text-warm-charcoal">{version.name_th}</h2>
+            <p className="text-xs text-[#a8a29e]">
+              ร่างฉบับ {version.version_number} · {submitted ?? "—"}
+              {liveSince && <> · เทียบกับข้อมูลที่ขึ้นอยู่ ({liveSince})</>}
+              {confidence !== null && (
+                <span className={confidence < 50 ? "font-semibold text-amber-700" : ""} title={version.confidence_reasoning ?? undefined}>
+                  {" "}· ความมั่นใจ {confidence}%
                 </span>
               )}
-            </div>
-            <h2 className="text-xl sm:text-2xl font-bold tracking-tight">{version.name_th}</h2>
-            {version.name_en && (
-              <p className="text-xs sm:text-sm text-white/60 font-medium">{version.name_en}</p>
-            )}
+            </p>
           </div>
-
-          <div className="flex items-center gap-2.5 self-start sm:self-center">
+          <div className="flex shrink-0 items-center gap-1">
             {version.scraped_page_url && (
               <a
                 href={version.scraped_page_url}
                 target="_blank"
                 rel="noreferrer"
-                className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition-all inline-flex items-center gap-1.5"
-                title="เปิดดูหน้าเว็บไซต์ต้นทางที่ Scrape ข้อมูล"
+                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-warm-bronze hover:bg-warm-cream"
               >
-                <ExternalLink className="w-3.5 h-3.5 text-amber-400" />
-                <span>ดูหน้าต้นทาง</span>
+                <ExternalLink className="size-3.5" />
+                หน้าเว็บที่อ่านมา
               </a>
             )}
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white/80 hover:text-white transition-all cursor-pointer"
-            >
-              <X className="w-5 h-5" />
+            <button type="button" onClick={onClose} className="rounded-lg p-2 text-[#78716c] hover:bg-warm-cream hover:text-warm-charcoal" title="ปิด">
+              <X className="size-5" />
             </button>
           </div>
         </div>
 
-        {/* Date Comparison Banner (ก่อน Scrape vs หลัง Scrape) */}
-        <div className="bg-[#faf6ee] border-b border-warm-accent px-5 sm:px-7 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-warm-accent">
-              <Calendar className="w-3.5 h-3.5 text-[#78716c]" />
-              <span className="text-[#a8a29e]">ฉบับเดิม (ก่อน):</span>
-              <strong className="text-warm-charcoal">
-                {isFirstScrape ? "Scrape ครั้งแรก (ไม่มีข้อมูลเก่า)" : prevDateLabel || "ฉบับก่อนหน้า"}
-              </strong>
-            </div>
-            <ArrowRight className="w-4 h-4 text-[#a8a29e]" />
-            <div className="flex items-center gap-2 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-200">
-              <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-              <span className="text-emerald-700">ฉบับใหม่ที่ Scrape (หลัง):</span>
-              <strong className="text-emerald-950 font-bold">{currentDateLabel}</strong>
-            </div>
-          </div>
+        {/* Parts */}
+        <div className="flex-1 space-y-3 overflow-y-auto p-4 sm:p-5">
+          {!anythingNew && (
+            <p className="rounded-xl border border-warm-accent bg-white px-4 py-3 text-sm text-[#57534e]">
+              ร่างนี้ไม่มีอะไรใหม่สำหรับหน้าเว็บ กด “ไม่อนุมัติ” ได้เลย
+            </p>
+          )}
 
-          <div className="flex items-center gap-2">
-            {confidenceScore !== null && (
-              <span
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${isHighConfidence
-                    ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
-                    : isMediumConfidence
-                      ? "bg-amber-100 text-amber-800 border border-amber-300"
-                      : "bg-rose-100 text-rose-800 border border-rose-300"
-                  }`}
+          {PARTS.map(({ part, title, icon }) => {
+            const c = change(part);
+            const open = isOpen(part);
+            return (
+              <section
+                key={part}
+                className={cn(
+                  "overflow-hidden rounded-2xl border bg-white transition-opacity",
+                  taken(part) ? "border-warm-accent" : "border-dashed border-warm-accent opacity-60"
+                )}
               >
-                AI Confidence: {confidenceScore}%
-              </span>
+                <div className="flex items-center gap-3 px-4 py-3">
+                  <button
+                    type="button"
+                    onClick={() => setOpened((o) => ({ ...o, [part]: !open }))}
+                    aria-expanded={open}
+                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                  >
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-warm-bg text-warm-bronze">{icon}</span>
+                    <span className="min-w-0">
+                      <span className="block text-sm font-bold text-warm-charcoal">{title}</span>
+                      <span className={cn("block text-xs", KIND_TEXT[c.kind], c.kind !== "none" && "font-semibold")}>{c.text}</span>
+                    </span>
+                    <ChevronDown className={cn("ml-auto size-4 shrink-0 text-[#a8a29e] transition-transform", open && "rotate-180")} />
+                  </button>
+                  <label
+                    className={cn(
+                      "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold",
+                      taken(part) ? "border-warm-charcoal bg-warm-charcoal text-white" : "border-warm-accent bg-white text-[#78716c]"
+                    )}
+                  >
+                    <input type="checkbox" checked={taken(part)} onChange={() => toggle(part)} className="size-3.5 accent-white" />
+                    {taken(part) ? "รับ" : "ใช้ของเดิม"}
+                  </label>
+                </div>
+                {open && <div className="border-t border-warm-accent px-4 py-4">{bodies[part]}</div>}
+              </section>
+            );
+          })}
+        </div>
+
+        {/* Footer */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-warm-accent bg-white px-5 py-3 sm:px-6">
+          <div className="text-xs text-[#78716c]">
+            {takenCount === PARTS.length ? "รับทุกหมวด" : takenCount === 0 ? "ยังไม่ได้เลือกหมวด" : `รับ ${takenCount} จาก ${PARTS.length} หมวด`}
+            {/* approve-all takes every part, so it is offered only while all are taken */}
+            {totalPendingCount > 1 && onApproveAll && turnedDown.length === 0 && (
+              <button
+                type="button"
+                disabled={isActionLoading}
+                onClick={async () => {
+                  await onApproveAll();
+                  onClose();
+                }}
+                className="ml-3 font-semibold text-warm-bronze hover:underline disabled:opacity-50"
+              >
+                อนุมัติร่างที่รออยู่ทั้งหมด ({totalPendingCount})
+              </button>
             )}
           </div>
-        </div>
-
-        {/* Navigation Tabs */}
-        <div className="px-4 sm:px-6 pt-2.5 bg-warm-cream border-b border-warm-accent flex items-center gap-1.5 sm:gap-2 overflow-x-auto shrink-0 scrollbar-thin">
-          <button
-            type="button"
-            onClick={() => setActiveTab("diff")}
-            className={`px-3 sm:px-3.5 py-2 rounded-t-xl text-xs font-bold transition-all flex items-center gap-1.5 border-b-2 whitespace-nowrap cursor-pointer shrink-0 ${activeTab === "diff"
-                ? "bg-white border-warm-charcoal text-warm-charcoal shadow-xs"
-                : "border-transparent text-[#78716c] hover:text-warm-charcoal"
-              }`}
-          >
-            <Layers className="w-4 h-4 text-warm-bronze shrink-0" />
-            <span>ภาพรวมความต่าง</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("fees")}
-            className={`px-3 sm:px-3.5 py-2 rounded-t-xl text-xs font-bold transition-all flex items-center gap-1.5 border-b-2 whitespace-nowrap cursor-pointer shrink-0 ${activeTab === "fees"
-                ? "bg-white border-warm-charcoal text-warm-charcoal shadow-xs"
-                : "border-transparent text-[#78716c] hover:text-warm-charcoal"
-              }`}
-          >
-            <Coins className="w-4 h-4 text-amber-600 shrink-0" />
-            <span>ค่าเทอม ({version.fees?.length || 0})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("curriculums")}
-            className={`px-3 sm:px-3.5 py-2 rounded-t-xl text-xs font-bold transition-all flex items-center gap-1.5 border-b-2 whitespace-nowrap cursor-pointer shrink-0 ${activeTab === "curriculums"
-                ? "bg-white border-warm-charcoal text-warm-charcoal shadow-xs"
-                : "border-transparent text-[#78716c] hover:text-warm-charcoal"
-              }`}
-          >
-            <BookOpen className="w-4 h-4 text-indigo-600 shrink-0" />
-            <span>หลักสูตร ({newCurriculums.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("general")}
-            className={`px-3 sm:px-3.5 py-2 rounded-t-xl text-xs font-bold transition-all flex items-center gap-1.5 border-b-2 whitespace-nowrap cursor-pointer shrink-0 ${activeTab === "general"
-                ? "bg-white border-warm-charcoal text-warm-charcoal shadow-xs"
-                : "border-transparent text-[#78716c] hover:text-warm-charcoal"
-              }`}
-          >
-            <Info className="w-4 h-4 text-blue-600 shrink-0" />
-            <span>ข้อมูลทั่วไป</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("facilities")}
-            className={`px-3 sm:px-3.5 py-2 rounded-t-xl text-xs font-bold transition-all flex items-center gap-1.5 border-b-2 whitespace-nowrap cursor-pointer shrink-0 ${activeTab === "facilities"
-                ? "bg-white border-warm-charcoal text-warm-charcoal shadow-xs"
-                : "border-transparent text-[#78716c] hover:text-warm-charcoal"
-              }`}
-          >
-            <Building2 className="w-4 h-4 text-teal-600 shrink-0" />
-            <span>สิ่งอำนวยความสะดวก ({version.scraped_facilities?.length || 0})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("safety")}
-            className={`px-3 sm:px-3.5 py-2 rounded-t-xl text-xs font-bold transition-all flex items-center gap-1.5 border-b-2 whitespace-nowrap cursor-pointer shrink-0 ${activeTab === "safety"
-                ? "bg-white border-warm-charcoal text-warm-charcoal shadow-xs"
-                : "border-transparent text-[#78716c] hover:text-warm-charcoal"
-              }`}
-          >
-            <Shield className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>ความปลอดภัย (Safety)</span>
-          </button>
-        </div>
-
-        {/* Tab Body Content (Scrollable) */}
-        <div className="p-5 sm:p-7 overflow-y-auto flex-1 space-y-6 bg-white">
-          {/* TAB 1: DIFF SUMMARY */}
-          {activeTab === "diff" && (
-            <div className="space-y-6">
-              {/* Diff Hero Cards: Before vs After */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* 1. Before Card */}
-                <div className="p-5 rounded-2xl bg-[#faf7f2] border border-[#e8dfd2] space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-[#78716c] flex items-center gap-1.5">
-                      <Building className="w-3.5 h-3.5" />
-                      ฉบับเดิม (ก่อน)
-                    </span>
-                    <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-[#e8dfd2] text-[#57534e]">
-                      {prevDateLabel || "ก่อนหน้า"}
-                    </span>
-                  </div>
-                  <div className="space-y-2 text-xs">
-                    <div>
-                      <div className="text-[#a8a29e]">ช่วงค่าเทอมต่อปี:</div>
-                      <div className="text-base font-bold text-[#78716c]">
-                        {prevMin && prevMax
-                          ? `฿${prevMin.toLocaleString()} - ฿${prevMax.toLocaleString()} / ปี`
-                          : prevMin
-                            ? `฿${prevMin.toLocaleString()} / ปี`
-                            : "ยังไม่มีข้อมูลค่าเทอม"}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[#a8a29e]">หลักสูตร:</div>
-                      <div className="font-medium text-[#57534e]">
-                        {prevCurriculums.length > 0 ? prevCurriculums.join(", ") : "ไม่มีระบุ"}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[#a8a29e]">นโยบายคุ้มครองเด็ก:</div>
-                      <div className="font-medium text-[#57534e]">
-                        {version.current_has_safeguarding ? "✅ มีนโยบาย" : "❌ ไม่มีข้อมูล"}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* 2. After Card */}
-                <div className="p-5 rounded-2xl bg-emerald-50/50 border-2 border-emerald-400/70 space-y-3 relative shadow-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-emerald-900 flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-                      ฉบับใหม่ที่รวบรวมได้ (หลัง)
-                    </span>
-                    <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-200 text-emerald-900">
-                      V.{version.version_number} (Pending Review)
-                    </span>
-                  </div>
-                  <div className="space-y-2 text-xs">
-                    <div>
-                      <div className="text-emerald-700 font-medium">ช่วงค่าเทอมต่อปี:</div>
-                      <div className="text-base font-bold text-emerald-950 flex items-center gap-2">
-                        <span>
-                          {scrapedMin && scrapedMax
-                            ? `฿${scrapedMin.toLocaleString()} - ฿${scrapedMax.toLocaleString()} / ปี`
-                            : scrapedMin
-                              ? `฿${scrapedMin.toLocaleString()} / ปี`
-                              : "ตามตารางระดับชั้น"}
-                        </span>
-                        {prevMin && scrapedMin && scrapedMin !== prevMin && (
-                          <span
-                            className={`text-xs px-2 py-0.5 rounded-full font-bold inline-flex items-center gap-0.5 ${scrapedMin > prevMin
-                                ? "bg-amber-100 text-amber-800"
-                                : "bg-emerald-100 text-emerald-800"
-                              }`}
-                          >
-                            {scrapedMin > prevMin ? (
-                              <>
-                                <TrendingUp className="w-3 h-3" />
-                                +฿{(scrapedMin - prevMin).toLocaleString()}
-                              </>
-                            ) : (
-                              <>
-                                <TrendingDown className="w-3 h-3" />
-                                -฿{(prevMin - scrapedMin).toLocaleString()}
-                              </>
-                            )}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-emerald-700 font-medium">หลักสูตร:</div>
-                      <div className="font-bold text-emerald-950 flex flex-wrap items-center gap-1">
-                        {newCurriculums.length > 0 ? (
-                          newCurriculums.map((c, idx) => (
-                            <span
-                              key={idx}
-                              className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${addedCurriculums.includes(c)
-                                  ? "bg-amber-200 text-amber-900 border border-amber-300"
-                                  : "bg-emerald-100 text-emerald-900"
-                                }`}
-                            >
-                              {c} {addedCurriculums.includes(c) ? "(ใหม่)" : ""}
-                            </span>
-                          ))
-                        ) : (
-                          <span>ไม่มีระบุ</span>
-                        )}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-emerald-700 font-medium">นโยบายคุ้มครองเด็ก:</div>
-                      <div className="font-bold text-emerald-950">
-                        {version.safety?.child_safeguarding_policy ? "✅ ตรวจพบบนเว็บไซต์" : "❌ ไม่พบ"}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Diff Highlights Checklist */}
-              <div className="p-4 sm:p-5 rounded-2xl bg-warm-cream/50 border border-warm-accent space-y-3">
-                <h4 className="text-xs font-bold text-warm-charcoal uppercase tracking-wider flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-warm-bronze" />
-                  <span>สรุปการเปลี่ยนแปลงในรอบนี้</span>
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 text-xs">
-                  <div className="p-3 rounded-xl bg-white border border-[#e5dcce] space-y-1">
-                    <span className="text-[#a8a29e]">1. ระดับชั้นที่พบค่าเทอม</span>
-                    <p className="font-bold text-warm-charcoal">{version.fees?.length || 0} ระดับชั้น</p>
-                  </div>
-                  <div className="p-3 rounded-xl bg-white border border-[#e5dcce] space-y-1">
-                    <span className="text-[#a8a29e]">2. หลักสูตรใหม่ที่เพิ่มขึ้น</span>
-                    <p className="font-bold text-amber-900">
-                      {addedCurriculums.length > 0
-                        ? `+${addedCurriculums.length} หลักสูตร (${addedCurriculums.join(", ")})`
-                        : "ไม่มีการเพิ่มหลักสูตร"}
-                    </p>
-                  </div>
-                  <div className="p-3 rounded-xl bg-white border border-[#e5dcce] space-y-1">
-                    <span className="text-[#a8a29e]">3. สิ่งอำนวยความสะดวก</span>
-                    <p className="font-bold text-warm-charcoal">
-                      พบ {version.scraped_facilities?.length || 0} รายการ
-                    </p>
-                  </div>
-                  <div className="p-3 rounded-xl bg-white border border-[#e5dcce] space-y-1">
-                    <span className="text-[#a8a29e]">4. ค่าใช้จ่ายแอบแฝง/เพิ่มเติม</span>
-                    <p className="font-bold text-warm-charcoal">{version.extra_fees?.length || 0} รายการ</p>
-                  </div>
-                  <div className="p-3 rounded-xl bg-white border border-[#e5dcce] space-y-1">
-                    <span className="text-[#a8a29e]">5. มาตรการความปลอดภัย</span>
-                    <p className="font-bold text-emerald-900">
-                      ผ่าน {safetyChecklist.filter((s) => s.now).length} จาก 6 รายการ
-                    </p>
-                  </div>
-                  <div className="p-3 rounded-xl bg-white border border-[#e5dcce] space-y-1">
-                    <span className="text-[#a8a29e]">6. ข้อมูลทั่วไป</span>
-                    <p className="font-bold text-warm-charcoal">
-                      {genInfo.about ? "มีประวัติ/ข้อมูลสรุป" : "ไม่มีข้อมูลสรุป"}
-                    </p>
-                  </div>
-                </div>
-
-                {version.confidence_reasoning && (
-                  <div className="mt-3 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
-                    <strong>AI Note / ที่มาข้อมูล: </strong>
-                    {version.confidence_reasoning}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* TAB 2: TUITION & FEES */}
-          {activeTab === "fees" && (
-            <div className="space-y-6">
-              <div>
-                <h4 className="text-xs font-bold text-warm-charcoal uppercase tracking-wider mb-2">
-                  ตารางเปรียบเทียบค่าเทอมรายระดับชั้น (ก่อน vs หลัง)
-                </h4>
-                {combinedFeeRows.length > 0 ? (
-                  <div className="border border-[#e5dcce] rounded-2xl overflow-hidden shadow-2xs">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-warm-cream text-[#78716c] font-bold border-b border-[#e5dcce]">
-                        <tr>
-                          <th className="py-3 px-4">ระดับชั้น</th>
-                          <th className="py-3 px-4 text-right">ก่อนหน้า (บาท/ปี)</th>
-                          <th className="py-3 px-4 text-right">ฉบับใหม่ (บาท/ปี)</th>
-                          <th className="py-3 px-4 text-center">ส่วนต่าง / การเปลี่ยนแปลง</th>
-                          <th className="py-3 px-4">หมายเหตุ</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#f0e8dc]">
-                        {combinedFeeRows.map((row, idx) => {
-                          const hasPrev = row.prevAnnual !== undefined && row.prevAnnual !== null;
-                          const hasNew = row.newAnnual !== undefined && row.newAnnual !== null;
-                          const diff = hasPrev && hasNew ? row.newAnnual! - row.prevAnnual! : null;
-                          const pct = hasPrev && hasNew && row.prevAnnual! > 0 ? (diff! / row.prevAnnual!) * 100 : null;
-
-                          return (
-                            <tr key={idx} className="hover:bg-[#faf6ee] transition-colors">
-                              <td className="py-3 px-4 font-bold text-warm-charcoal">{row.grade}</td>
-                              <td className="py-3 px-4 text-right font-mono text-[#78716c]">
-                                {hasPrev ? `฿${row.prevAnnual!.toLocaleString()}` : "—"}
-                              </td>
-                              <td className="py-3 px-4 text-right font-mono font-bold text-emerald-950">
-                                {hasNew ? `฿${row.newAnnual!.toLocaleString()}` : "—"}
-                              </td>
-                              <td className="py-3 px-4 text-center">
-                                {!hasPrev && hasNew ? (
-                                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold">
-                                    + ระดับใหม่
-                                  </span>
-                                ) : diff === null || diff === 0 ? (
-                                  <span className="text-[#a8a29e] text-[11px] font-medium flex items-center justify-center gap-1">
-                                    <Minus className="w-3 h-3" /> เท่าเดิม
-                                  </span>
-                                ) : diff > 0 ? (
-                                  <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[11px] font-bold inline-flex items-center gap-1">
-                                    <TrendingUp className="w-3 h-3 text-amber-700" />
-                                    +฿{diff.toLocaleString()} {pct !== null ? `(+${pct.toFixed(1)}%)` : ""}
-                                  </span>
-                                ) : (
-                                  <span className="px-2 py-0.5 rounded-full bg-teal-100 text-teal-900 text-[11px] font-bold inline-flex items-center gap-1">
-                                    <TrendingDown className="w-3 h-3 text-teal-700" />
-                                    -฿{Math.abs(diff).toLocaleString()} {pct !== null ? `(${pct.toFixed(1)}%)` : ""}
-                                  </span>
-                                )}
-                              </td>
-                              <td className="py-3 px-4 text-xs text-[#78716c]">
-                                {row.newNotes || row.notes || "—"}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : (
-                  <div className="py-8 text-center text-[#78716c] bg-[#faf7f2] rounded-2xl border border-dashed border-[#e5dcce]">
-                    ไม่พบรายการค่าเทอม
-                  </div>
-                )}
-              </div>
-
-              {/* Extra Fees */}
-              {version.extra_fees && version.extra_fees.length > 0 && (
-                <div className="space-y-3 pt-2">
-                  <h4 className="text-xs font-bold text-warm-charcoal uppercase tracking-wider flex items-center gap-2">
-                    <FileText className="w-4 h-4 text-warm-bronze" />
-                    <span>ค่าใช้จ่ายเพิ่มเติม / ค่าธรรมเนียมอื่นๆ ({version.extra_fees.length})</span>
-                  </h4>
-                  <div className="border border-[#e5dcce] rounded-2xl overflow-hidden shadow-2xs">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-warm-cream text-[#78716c] font-bold border-b border-[#e5dcce]">
-                        <tr>
-                          <th className="py-2.5 px-4">รายการ</th>
-                          <th className="py-2.5 px-4 text-right">จำนวนเงิน</th>
-                          <th className="py-2.5 px-4">รอบการจ่าย</th>
-                          <th className="py-2.5 px-4">คำอธิบาย</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#f0e8dc]">
-                        {version.extra_fees.map((ef, idx) => (
-                          <tr key={idx} className="hover:bg-[#faf6ee]">
-                            <td className="py-2.5 px-4 font-bold text-warm-charcoal">{ef.name}</td>
-                            <td className="py-2.5 px-4 text-right font-mono font-bold text-amber-900">
-                              {ef.amount_thb ? `฿${ef.amount_thb.toLocaleString()}` : "ตามประเมิน"}
-                            </td>
-                            <td className="py-2.5 px-4 text-[#57534e]">
-                              <span className="px-2 py-0.5 rounded-full bg-[#f3ece2] text-[11px] font-medium">
-                                {ef.frequency}
-                              </span>
-                            </td>
-                            <td className="py-2.5 px-4 text-[#78716c]">{ef.notes || "—"}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* TAB 3: CURRICULUMS */}
-          {activeTab === "curriculums" && (
-            <div className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* Previous Curriculums */}
-                <div className="p-5 rounded-2xl bg-[#faf7f2] border border-[#e8dfd2] space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-[#78716c]">หลักสูตรเดิมในระบบ (Before)</span>
-                    <span className="text-xs font-mono text-[#a8a29e]">{prevCurriculums.length} หลักสูตร</span>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {prevCurriculums.length > 0 ? (
-                      prevCurriculums.map((c, idx) => (
-                        <span
-                          key={idx}
-                          className="px-3 py-1.5 rounded-xl bg-white border border-[#e5dcce] text-warm-charcoal text-xs font-semibold"
-                        >
-                          {c}
-                        </span>
-                      ))
-                    ) : (
-                      <span className="text-xs text-[#a8a29e] italic">ไม่มีข้อมูลหลักสูตรเดิม</span>
-                    )}
-                  </div>
-                </div>
-
-                {/* Scraped Curriculums */}
-                <div className="p-5 rounded-2xl bg-emerald-50/50 border-2 border-emerald-400/60 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-emerald-950">หลักสูตรที่พบจากการ Scrape (After)</span>
-                    <span className="text-xs font-mono text-emerald-800">{newCurriculums.length} หลักสูตร</span>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {newCurriculums.length > 0 ? (
-                      newCurriculums.map((c, idx) => {
-                        const isNew = addedCurriculums.includes(c);
-                        return (
-                          <span
-                            key={idx}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 ${isNew
-                                ? "bg-amber-100 border border-amber-300 text-amber-900"
-                                : "bg-emerald-100 border border-emerald-300 text-emerald-900"
-                              }`}
-                          >
-                            {isNew && <Plus className="w-3.5 h-3.5 text-amber-700" />}
-                            <span>{c}</span>
-                            {isNew && (
-                              <span className="text-[10px] bg-amber-200 text-amber-900 px-1.5 py-0.2 rounded font-bold">
-                                ใหม่
-                              </span>
-                            )}
-                          </span>
-                        );
-                      })
-                    ) : (
-                      <span className="text-xs text-[#a8a29e] italic">ไม่พบหลักสูตรระบุชัดเจน</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Curriculums Diff Explanation */}
-              <div className="p-4 rounded-2xl bg-warm-cream/50 border border-warm-accent text-xs space-y-2">
-                <span className="font-bold text-warm-charcoal">การสรุปหลักสูตร:</span>
-                <p className="text-[#78716c] leading-relaxed">
-                  หลักสูตรที่ผู้ปกครองใช้กรองมาจากทะเบียน สช. (OPEC) การอนุมัติร่างนี้จึงไม่เปลี่ยนหลักสูตรของโรงเรียน
-                  ยกเว้นโรงเรียนที่ OPEC ไม่ได้ระบุหลักสูตรไว้ ระบบจะใช้หลักสูตรที่พบบนเว็บโรงเรียนด้านบนแทน
-                </p>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 4: GENERAL INFO */}
-          {activeTab === "general" && (
-            <div className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="p-5 rounded-2xl bg-[#faf7f2] border border-[#e8dfd2] space-y-3">
-                  <span className="text-xs font-bold text-[#78716c]">ข้อมูลเดิมในระบบ</span>
-                  <div className="space-y-2 text-xs">
-                    <div>
-                      <span className="text-[#a8a29e]">ปีที่ก่อตั้ง: </span>
-                      <strong className="text-warm-charcoal">{prevGenInfo.founded || "—"}</strong>
-                    </div>
-                    <div>
-                      <span className="text-[#a8a29e]">จำนวนนักเรียน: </span>
-                      <strong className="text-warm-charcoal">{prevGenInfo.student_count || "—"}</strong>
-                    </div>
-                    <div>
-                      <span className="text-[#a8a29e]">หอพักประจำ: </span>
-                      <strong className="text-warm-charcoal">
-                        {prevGenInfo.is_boarding !== undefined ? (prevGenInfo.is_boarding ? "มีหอพัก" : "ไม่มีหอพัก") : "—"}
-                      </strong>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="p-5 rounded-2xl bg-blue-50/50 border-2 border-blue-400/60 space-y-3">
-                  <span className="text-xs font-bold text-blue-950">ข้อมูลใหม่ที่ Scrape ได้</span>
-                  <div className="space-y-2 text-xs">
-                    <div>
-                      <span className="text-blue-700">ปีที่ก่อตั้ง: </span>
-                      <strong className="text-blue-950 font-bold">{genInfo.founded || "—"}</strong>
-                    </div>
-                    <div>
-                      <span className="text-blue-700">จำนวนนักเรียน: </span>
-                      <strong className="text-blue-950 font-bold">{genInfo.student_count || "—"}</strong>
-                    </div>
-                    <div>
-                      <span className="text-blue-700">หอพักประจำ: </span>
-                      <strong className="text-blue-950 font-bold">
-                        {genInfo.is_boarding !== undefined ? (genInfo.is_boarding ? "มีหอพักประจำ" : "ไป-กลับเท่านั้น") : "—"}
-                      </strong>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {genInfo.about && (
-                <div className="p-5 rounded-2xl bg-warm-cream/50 border border-warm-accent space-y-2">
-                  <span className="text-xs font-bold text-warm-charcoal">ข้อมูลสรุปเกี่ยวกับโรงเรียน (About):</span>
-                  <p className="text-xs text-[#78716c] leading-relaxed whitespace-pre-line">
-                    {genInfo.about}
-                  </p>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* TAB 5: FACILITIES */}
-          {activeTab === "facilities" && (
-            <div className="space-y-4">
-              <h4 className="text-xs font-bold text-warm-charcoal uppercase tracking-wider">
-                สิ่งอำนวยความสะดวกที่ตรวจพบบนเว็บไซต์ ({version.scraped_facilities?.length || 0})
-              </h4>
-              {version.scraped_facilities && version.scraped_facilities.length > 0 ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                  {version.scraped_facilities.map((fac, idx) => (
-                    <div
-                      key={idx}
-                      className="p-3.5 rounded-2xl bg-warm-cream/60 border border-warm-accent flex items-center gap-2.5 text-xs text-warm-charcoal"
-                    >
-                      <Building2 className="w-4 h-4 text-teal-700 shrink-0" />
-                      <span className="font-semibold">{fac}</span>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="py-8 text-center text-[#78716c] bg-[#faf7f2] rounded-2xl border border-dashed border-[#e5dcce]">
-                  ไม่พบรายการสิ่งอำนวยความสะดวกระบุไว้ชัดเจน
-                </div>
-              )}
-
-              <h4 className="pt-2 text-xs font-bold text-warm-charcoal uppercase tracking-wider">
-                โปรแกรมพิเศษที่ตรวจพบบนเว็บไซต์ ({version.scraped_signature_programs?.length || 0})
-              </h4>
-              {version.scraped_signature_programs && version.scraped_signature_programs.length > 0 ? (
-                <div className="space-y-2.5">
-                  {version.scraped_signature_programs.map((prog, idx) => (
-                    <div key={idx} className="p-3.5 rounded-2xl bg-warm-cream/60 border border-warm-accent text-xs text-warm-charcoal">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold">{prog.name}</span>
-                        <span className="rounded-md bg-white border border-warm-accent px-1.5 py-0.5 text-[11px]">
-                          {programCategoryLabel(prog.category)}
-                        </span>
-                      </div>
-                      {prog.description && <p className="mt-1">{prog.description}</p>}
-                      {/* The scraper already checked this quote exists in the page text; the admin checks it fits */}
-                      {prog.evidence && <p className="mt-1 italic text-[#78716c]">“{prog.evidence}”</p>}
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="py-8 text-center text-[#78716c] bg-[#faf7f2] rounded-2xl border border-dashed border-[#e5dcce]">
-                  ไม่พบโปรแกรมพิเศษระบุไว้ชัดเจน
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* TAB 6: SAFETY POLICIES */}
-          {activeTab === "safety" && (
-            <div className="space-y-6">
-              <h4 className="text-xs font-bold text-warm-charcoal uppercase tracking-wider">
-                6 มาตรการความปลอดภัยและนโยบายคุ้มครอง (ก่อน vs หลัง)
-              </h4>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {safetyChecklist.map((item, idx) => (
-                  <div
-                    key={idx}
-                    className={`p-4 rounded-2xl border flex items-center justify-between gap-3 ${item.now
-                        ? "bg-emerald-50/70 border-emerald-300 text-emerald-950 font-bold"
-                        : "bg-[#faf7f2] border-[#e8dfd2] text-[#78716c]"
-                      }`}
-                  >
-                    <div>
-                      <div className="text-xs">{item.label}</div>
-                      <div className="text-[11px] font-normal text-[#a8a29e] mt-0.5">
-                        ก่อนหน้า: {item.prev ? "✅ มี" : "❌ ไม่มี"} ➜ รอบใหม่: {item.now ? "✅ มี" : "❌ ไม่พบ"}
-                      </div>
-                    </div>
-                    {item.now ? (
-                      <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-                    ) : (
-                      <XCircle className="w-5 h-5 text-[#a8a29e] shrink-0" />
-                    )}
-                  </div>
-                ))}
-              </div>
-
-              {version.safety?.policy_summary && (
-                <div className="p-4 rounded-2xl bg-warm-cream border border-warm-accent space-y-1.5">
-                  <div className="text-xs font-bold text-warm-charcoal">สรุปนโยบายความปลอดภัยของโรงเรียน:</div>
-                  <p className="text-xs text-[#78716c] leading-relaxed">{version.safety.policy_summary}</p>
-                </div>
-              )}
-
-              {version.safety?.policy_url && (
-                <div className="text-xs flex items-center gap-1.5">
-                  <span className="text-[#a8a29e]">ลิงก์หน้านโยบายทางการ: </span>
-                  <a
-                    href={version.safety.policy_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-teal-700 hover:underline inline-flex items-center gap-1 font-mono font-medium"
-                  >
-                    {version.safety.policy_url}
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Modal Footer: Action Buttons */}
-        <div className="bg-warm-cream border-t border-warm-accent p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shrink-0">
-          <fieldset className="text-xs text-warm-charcoal space-y-1.5">
-            <legend className="font-bold mb-1">รับข้อมูลหมวดไหนบ้าง</legend>
-            <div className="flex flex-wrap gap-x-4 gap-y-1">
-              {APPROVAL_PARTS.map(([part, label]) => (
-                <label key={part} className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={!turnedDown.includes(part)}
-                    onChange={() => togglePart(part)}
-                    className="size-4 accent-emerald-600"
-                  />
-                  {label}
-                </label>
-              ))}
-            </div>
-            <p className="text-[#78716c]">หมวดที่ไม่ติ๊กจะคงข้อมูลของฉบับที่เผยแพร่อยู่ หมวดที่ติ๊กจะขึ้นหน้าเว็บทันทีที่อนุมัติ</p>
-          </fieldset>
-
-          <div className="flex items-center gap-3 self-end sm:self-center">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={onReject}
               disabled={isActionLoading}
-              className="px-4 py-2.5 rounded-xl bg-white border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="rounded-xl border border-rose-200 bg-white px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
             >
-              <XCircle className="w-4 h-4" />
-              <span>ปฏิเสธฉบับนี้</span>
+              ไม่อนุมัติ
             </button>
-
-            {/* Approve Button(s) */}
-            <div className="flex flex-wrap items-center gap-2">
-              {/* approve-all takes every part, so it is hidden while a part is unticked */}
-              {totalPendingCount > 1 && onApproveAll && turnedDown.length === 0 && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await onApproveAll();
-                    onClose();
-                  }}
-                  disabled={isActionLoading}
-                  className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-sm transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50 active:scale-95"
-                  title="อนุมัติทุกโรงเรียนที่รออยู่ในคราวเดียว"
-                >
-                  <Check className="w-4 h-4" />
-                  <span>อนุมัติทั้งหมด ({totalPendingCount})</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={handleConfirmApprove}
-                disabled={isActionLoading || turnedDown.length === APPROVAL_PARTS.length}
-                className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md shadow-emerald-600/20 transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50 active:scale-95"
-              >
-                {isActionLoading ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>กำลังบันทึกลงฐานข้อมูล…</span>
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>{turnedDown.length ? "อนุมัติเฉพาะหมวดที่ติ๊ก" : "อนุมัติเฉพาะรายการนี้"}</span>
-                  </>
-                )}
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => onApprove(version.version_id, turnedDown)}
+              disabled={isActionLoading || takenCount === 0}
+              className="inline-flex items-center gap-2 rounded-xl bg-warm-charcoal px-5 py-2 text-xs font-semibold text-white hover:bg-black disabled:opacity-50"
+            >
+              {isActionLoading && <Loader2 className="size-3.5 animate-spin" />}
+              {isActionLoading ? "กำลังบันทึก…" : takenCount === PARTS.length ? "อนุมัติและเผยแพร่" : "อนุมัติหมวดที่เลือก"}
+            </button>
           </div>
         </div>
       </div>

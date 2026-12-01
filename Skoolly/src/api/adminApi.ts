@@ -283,7 +283,7 @@ export async function scrapeSchoolTuition(
 }
 
 export async function getScrapeLogs(limit: number = 100, offset: number = 0): Promise<ScrapeLogRecord[]> {
-  return request(`/api/supabase/scrape-logs?limit=${limit}&offset=${offset}&t=${Date.now()}`, "ไม่สามารถดึงประวัติ AI & Scraper Logs ได้", {
+  return request(`/api/supabase/scrape-logs?limit=${limit}&offset=${offset}&t=${Date.now()}`, "โหลดประวัติการ Scrape ไม่สำเร็จ", {
     cache: "no-store",
   });
 }

@@ -1483,6 +1483,7 @@ def fetch_pending_versions(dsn: str | None = None) -> list[dict[str, Any]]:
                             "created_at": v.pop("prev_created_at")}
                 if prev_vid:
                     v["previous_fees"] = fees.get(prev_vid, [])
+                    v["previous_extra_fees"] = extra_fees.get(prev_vid, [])
                     v["previous_safety"] = safety.get(prev_vid)
 
                     if prev_ver["created_at"]:
@@ -1499,6 +1500,7 @@ def fetch_pending_versions(dsn: str | None = None) -> list[dict[str, Any]]:
                         v["previous_submitted_at"] = None
                 else:
                     v["previous_fees"] = []
+                    v["previous_extra_fees"] = []
                     v["previous_safety"] = None
                     v["previous_curriculums"] = v.get("current_curriculums") or []
                     v["previous_facilities"] = []

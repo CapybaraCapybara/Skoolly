@@ -58,6 +58,7 @@ import { ConfirmActionModal } from "@/components/admin/ConfirmActionModal";
 import { RejectDraftForm } from "@/components/admin/RejectDraftForm";
 import { VersionApprovalModal } from "@/components/admin/VersionApprovalModal";
 import { ScraperLogsDashboard } from "@/components/admin/ScraperLogsDashboard";
+import { draftChanges } from "@/components/admin/draftChanges";
 import { SchoolChangeHistory } from "@/components/admin/SchoolChangeHistory";
 import { CurriculumReview } from "@/components/admin/CurriculumReview";
 import { review, placeInitials } from "@/components/admin/reviewStyles";
@@ -646,7 +647,7 @@ export function AdminPage({
         { tab: "verify", label: "ตรวจรับรอง URL", icon: CheckCircle2 },
         { tab: "reviews", label: "จัดการฟอรัม", icon: MessageSquare },
         { tab: "tickets", label: "แจ้งปัญหา", icon: Ticket },
-        { tab: "ai-logs", label: "AI & Scraper Logs", icon: Bot },
+        { tab: "ai-logs", label: "ประวัติการ Scrape", icon: Bot },
         { tab: "audit-log", label: "ประวัติการแก้ไข", icon: ShieldCheck },
         { tab: "users", label: "ผู้ใช้งาน", icon: Users },
       ],
@@ -1052,7 +1053,7 @@ export function AdminPage({
                   {/* Toolbar */}
                   <div className="flex items-center justify-between gap-4">
                     <p className="text-sm text-warm-charcoal/70">
-                      ตรวจค่าเทอมที่ scrape มาก่อนเผยแพร่
+                      ข้อมูลที่ Scrape มาจากเว็บโรงเรียน รอตรวจก่อนขึ้นหน้าเว็บ
                       {pendingVersions.length > 0 && <span className="font-semibold text-warm-charcoal"> · {pendingVersions.length} รายการ</span>}
                     </p>
 
@@ -1062,9 +1063,8 @@ export function AdminPage({
                           type="button"
                           onClick={() => setIsApproveAllOpen(true)}
                           disabled={isVersionActionLoading}
-                          className="px-4 py-2 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer shadow-xs disabled:opacity-50"
+                          className={review.toolbarBtn}
                         >
-                          <CheckCircle2 className="w-4 h-4" />
                           <span>อนุมัติทั้งหมด ({pendingVersions.length})</span>
                         </button>
                       )}
@@ -1103,70 +1103,46 @@ export function AdminPage({
                     <div className="grid grid-cols-1 gap-4">
                       {pendingVersions.map((v) => {
                         const confScore = v.confidence_score ? Math.round(v.confidence_score * 100) : null;
-                        const annualAmounts = (v.fees || [])
-                          .map((f) => f.annual_thb || null)
-                          .filter((amt): amt is number => amt !== null && amt > 0);
-                        const minTuition = annualAmounts.length > 0 ? Math.min(...annualAmounts) : null;
-                        const maxTuition = annualAmounts.length > 0 ? Math.max(...annualAmounts) : null;
-
+                        const { lines, anythingNew } = draftChanges(v);
                         return (
-                          <div key={v.version_id} className={cn(review.card, review.row)}>
-                            <div className="flex items-start gap-4">
-                              <div className={review.monogram}>{placeInitials(v.province)}</div>
-                              <div className="space-y-1">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className={cn(review.chipAmber, "uppercase")}>ฉบับร่าง v{v.version_number}</span>
-                                  <span className={cn(review.meta, "font-mono")}>{v.opec_school_code}</span>
-                                  {v.province && (
-                                    <span className={review.meta}>
-                                      {v.province} {v.district ? `(${v.district})` : ""}
-                                    </span>
-                                  )}
-                                  {confScore !== null && (
+                          <div key={v.version_id} className={cn(review.card, review.row, !anythingNew && "opacity-80")}>
+                            <div className="min-w-0 space-y-1.5">
+                              <p className={review.meta}>
+                                ร่างฉบับ {v.version_number}
+                                {v.opec_school_code && <> · {v.opec_school_code}</>}
+                                {v.province && <> · {v.province}</>}
+                                {confScore !== null && (
+                                  <span className={confScore < 50 ? "font-semibold text-amber-700" : ""}> · ความมั่นใจ {confScore}%</span>
+                                )}
+                              </p>
+                              <h3 className={review.title}>
+                                {v.name_th}
+                                {!anythingNew && (
+                                  <span className="ml-2 rounded-full bg-stone-100 px-2 py-0.5 align-middle text-[11px] font-semibold text-[#78716c]">
+                                    ไม่มีข้อมูลใหม่
+                                  </span>
+                                )}
+                              </h3>
+                              {/* what approving would change, the same lines as the review window */}
+                              <ul className="space-y-0.5 pt-0.5 text-xs">
+                                {lines.map((l) => (
+                                  <li key={l.part} className="flex items-start gap-2">
+                                    <span
+                                      className={cn(
+                                        "mt-[5px] size-1.5 shrink-0 rounded-full",
+                                        l.kind === "new" ? "bg-warm-bronze" : l.kind === "loss" ? "bg-rose-500" : "bg-[#d6d3d1]"
+                                      )}
+                                    />
                                     <span
                                       className={
-                                        confScore >= 80
-                                          ? review.chipGreen
-                                          : "px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200"
+                                        l.kind === "none" ? "text-[#a8a29e]" : l.kind === "loss" ? "font-semibold text-rose-700" : "text-warm-charcoal"
                                       }
                                     >
-                                      ความมั่นใจ {confScore}%
+                                      {l.text}
                                     </span>
-                                  )}
-                                </div>
-
-                                <h3 className={review.title}>{v.name_th}</h3>
-                                {v.name_en && <p className="text-xs text-[#78716c] font-medium">{v.name_en}</p>}
-
-                                <div className={review.details}>
-                                  <div>
-                                    <span className={review.label}>ค่าเทอม: </span>
-                                    <strong className="text-emerald-800 font-bold">
-                                      {minTuition && maxTuition
-                                        ? `฿${minTuition.toLocaleString()} - ฿${maxTuition.toLocaleString()} / ปี`
-                                        : minTuition
-                                        ? `฿${minTuition.toLocaleString()} / ปี`
-                                        : "ตามตารางระดับชั้น"}
-                                    </strong>
-                                  </div>
-                                  <span className="text-warm-accent">•</span>
-                                  <div>
-                                    <span className={review.label}>ระดับชั้น: </span>
-                                    <strong>{v.fees?.length || 0} ระดับ</strong>
-                                  </div>
-                                  <span className="text-warm-accent">•</span>
-                                  <div>
-                                    <span className={review.label}>ค่าใช้จ่ายอื่น: </span>
-                                    <strong>{v.extra_fees?.length || 0} รายการ</strong>
-                                  </div>
-                                  {v.safety?.child_safeguarding_policy && (
-                                    <>
-                                      <span className="text-warm-accent">•</span>
-                                      <span className="text-emerald-700 font-medium">มีนโยบายคุ้มครองเด็ก</span>
-                                    </>
-                                  )}
-                                </div>
-                              </div>
+                                  </li>
+                                ))}
+                              </ul>
                             </div>
 
                             <div className={review.actions}>
@@ -1181,20 +1157,6 @@ export function AdminPage({
                                   <ExternalLink className="w-4 h-4" />
                                 </a>
                               )}
-                              <button type="button" onClick={() => setReviewingVersion(v)} className={review.btnNavy}>
-                                <Eye className="w-4 h-4 text-warm-bronze" />
-                                <span>ตรวจข้อมูล (Diff)</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleApproveVersion(v.version_id)}
-                                disabled={isVersionActionLoading}
-                                className={review.btnGreen}
-                                title="อนุมัติและเผยแพร่ข้อมูลลงฐานข้อมูลทันที"
-                              >
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>อนุมัติ</span>
-                              </button>
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1203,10 +1165,20 @@ export function AdminPage({
                                 }}
                                 disabled={isVersionActionLoading}
                                 className={review.btnRose}
-                                title="ปฏิเสธแบบร่างนี้"
                               >
-                                <XCircle className="w-3.5 h-3.5" />
-                                <span>ปฏิเสธ</span>
+                                ไม่อนุมัติ
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleApproveVersion(v.version_id)}
+                                disabled={isVersionActionLoading || !anythingNew}
+                                className={review.btnOutline}
+                                title={anythingNew ? "อนุมัติทุกหมวดและเผยแพร่ทันที" : "ร่างนี้ไม่มีข้อมูลใหม่"}
+                              >
+                                อนุมัติ
+                              </button>
+                              <button type="button" onClick={() => setReviewingVersion(v)} className={review.btnNavy}>
+                                เปิดดู
                               </button>
                             </div>
                           </div>

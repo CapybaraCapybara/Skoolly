@@ -1,0 +1,131 @@
+import type { ApprovalPart } from "@/api/adminApi";
+import type { PendingVersionRecord, VersionExtraFeeItem, VersionSafetyData } from "@/types/admin";
+import { baht } from "@/lib/format";
+import { FREQUENCY_LABELS } from "@/components/admin/VersionCompare";
+
+export const SAFETY_KEYS: (keyof VersionSafetyData)[] = [
+  "security_guards",
+  "cctv_monitoring",
+  "nurse_medical_clinic",
+  "child_safeguarding_policy",
+  "air_quality_pm25_protocol",
+  "visitor_access_control",
+];
+
+// null = the page didn't say, which is not the same as "no" (version_safety in schema.sql)
+export const yesNo = (v: unknown) => (v === true ? "มี" : v === false ? "ไม่มี" : "ไม่ระบุ");
+
+/** "new" = adds or changes what the site shows; "loss" = the site would lose data; "none" = nothing changes */
+export type ChangeKind = "new" | "loss" | "none";
+export interface DraftChange {
+  part: ApprovalPart;
+  kind: ChangeKind;
+  text: string;
+}
+
+export type RowChange = "new" | "gone" | "changed" | "same";
+
+/** One extra fee in the live version and/or the draft, matched by name */
+export interface ExtraRow {
+  name: string;
+  before?: VersionExtraFeeItem;
+  after?: VersionExtraFeeItem;
+  change: RowChange;
+}
+
+const key = (name: string) => name.trim().toLowerCase();
+const extraValue = (e?: VersionExtraFeeItem) => (e ? `${e.amount_thb ?? ""}|${e.frequency}` : "");
+
+/** How often an extra fee is paid, in Thai; the scraper writes "unknown" when the page doesn't say */
+export const frequencyLabel = (f: string) => FREQUENCY_LABELS[f] ?? (f === "unknown" ? "ไม่ระบุรอบจ่าย" : f);
+
+/** The draft's extra fees next to the live ones: the draft's order, then the ones only the live version has */
+export function extraRows(v: PendingVersionRecord): ExtraRow[] {
+  const before = new Map((v.previous_extra_fees ?? []).map((e) => [key(e.name), e]));
+  const after = v.extra_fees ?? [];
+  const rows: ExtraRow[] = after.map((e) => {
+    const b = before.get(key(e.name));
+    return { name: e.name, before: b, after: e, change: !b ? "new" : extraValue(b) === extraValue(e) ? "same" : "changed" };
+  });
+  const inDraft = new Set(after.map((e) => key(e.name)));
+  for (const b of v.previous_extra_fees ?? []) {
+    if (!inDraft.has(key(b.name))) rows.push({ name: b.name, before: b, change: "gone" });
+  }
+  return rows;
+}
+
+/** Facilities the draft adds, and the live ones it drops */
+export function facilityDiff(v: PendingVersionRecord) {
+  const before = new Set((v.previous_facilities ?? []).map(key));
+  const after = v.scraped_facilities ?? [];
+  const inDraft = new Set(after.map(key));
+  return {
+    added: after.filter((f) => !before.has(key(f))),
+    kept: after.filter((f) => before.has(key(f))),
+    removed: (v.previous_facilities ?? []).filter((f) => !inDraft.has(key(f))),
+  };
+}
+
+type Piece = [ChangeKind, string];
+
+function line(part: ApprovalPart, pieces: Piece[], nothing: string): DraftChange {
+  const shown = pieces.filter(([, t]) => t);
+  const kind: ChangeKind = shown.some(([k]) => k === "loss") ? "loss" : shown.some(([k]) => k === "new") ? "new" : "none";
+  return { part, kind, text: shown.length ? shown.map(([, t]) => t).join(" · ") : nothing };
+}
+
+/** What the site would show differently if this draft were approved, one line per approval part */
+export function draftChanges(v: PendingVersionRecord): { lines: DraftChange[]; anythingNew: boolean } {
+  const fees = v.fees ?? [];
+  const prev = v.previous_fees ?? [];
+
+  const annual = fees.map((f) => f.annual_thb).filter((n): n is number => n != null && n > 0);
+  const range = annual.length ? ` (${baht(Math.min(...annual))}–${baht(Math.max(...annual))} บาท/ปี)` : "";
+  let tuition: Piece;
+  if (!fees.length && !prev.length) tuition = ["none", "ไม่พบค่าเทอม"];
+  else if (!prev.length) tuition = ["new", `ค่าเทอมใหม่ ${fees.length} ระดับชั้น${range}`];
+  else if (!fees.length) tuition = ["loss", `ค่าเทอม ${prev.length} ระดับชั้นจะหาย`];
+  else {
+    const b = new Map(prev.map((f) => [f.grade_label, f.annual_thb ?? null]));
+    const a = new Map(fees.map((f) => [f.grade_label, f.annual_thb ?? null]));
+    const changed = [...new Set([...b.keys(), ...a.keys()])].filter((g) => b.get(g) !== a.get(g)).length;
+    tuition = changed ? ["new", `ค่าเทอมเปลี่ยน ${changed} ระดับชั้น`] : ["none", "ค่าเทอมเท่าเดิม"];
+  }
+  const ex = extraRows(v);
+  const count = (c: RowChange) => ex.filter((r) => r.change === c).length;
+  const fee = line(
+    "fees",
+    [
+      tuition,
+      ["new", count("new") ? `ค่าใช้จ่ายอื่นใหม่ ${count("new")} รายการ` : ""],
+      ["new", count("changed") ? `ค่าใช้จ่ายอื่นเปลี่ยน ${count("changed")} รายการ` : ""],
+      ["loss", count("gone") ? `ค่าใช้จ่ายอื่นหาย ${count("gone")} รายการ` : ""],
+    ],
+    "ค่าเทอมและค่าใช้จ่ายไม่เปลี่ยน"
+  );
+
+  const safetyChanged = SAFETY_KEYS.filter((k) => yesNo(v.previous_safety?.[k]) !== yesNo(v.safety?.[k])).length;
+  const safetyKnown = SAFETY_KEYS.some((k) => yesNo(v.safety?.[k]) !== "ไม่ระบุ" || yesNo(v.previous_safety?.[k]) !== "ไม่ระบุ");
+  const safety = line(
+    "safety",
+    [["new", safetyChanged ? `ความปลอดภัยเปลี่ยน ${safetyChanged} หัวข้อ` : ""]],
+    safetyKnown ? "ความปลอดภัยไม่เปลี่ยน" : "ไม่พบข้อมูลความปลอดภัยทั้งสองฝั่ง"
+  );
+
+  const added = v.added_curriculums ?? [];
+  const fac = facilityDiff(v);
+  const programs = v.scraped_signature_programs?.length ?? 0;
+  const info = line(
+    "info",
+    [
+      ["new", added.length ? `หลักสูตรใหม่ ${added.join(", ")}` : ""],
+      ["new", fac.added.length ? `สิ่งอำนวยความสะดวกใหม่ ${fac.added.length} รายการ` : ""],
+      ["loss", fac.removed.length ? `สิ่งอำนวยความสะดวกหาย ${fac.removed.length} รายการ` : ""],
+      ["new", programs ? `โปรแกรมเด่น ${programs} รายการ` : ""],
+    ],
+    "หลักสูตรและสิ่งอำนวยความสะดวกไม่เปลี่ยน"
+  );
+
+  const lines = [fee, safety, info];
+  return { lines, anythingNew: lines.some((l) => l.kind !== "none") };
+}
