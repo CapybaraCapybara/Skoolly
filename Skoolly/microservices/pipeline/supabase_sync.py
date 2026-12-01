@@ -245,9 +245,10 @@ def mask_dsn(dsn: str) -> str:
     """Masks password in connection string for safe UI presentation."""
     if not dsn:
         return ""
-    # Matches postgresql://user:password@host:port/dbname
-    pattern = r"://([^:]+):([^@]+)@"
-    return re.sub(pattern, r"://\1:••••••••@", dsn)
+    # postgresql://user:password@host:port/dbname
+    dsn = re.sub(r"://([^:/@]+):(.+)@", r"://\1:••••••••@", dsn)   # greedy: the last @ ends the password
+    # key=value form: password=secret or password='se cret'
+    return re.sub(r"(password\s*=\s*)('(?:[^'\\]|\\.)*'|\S+)", r"\1••••••••", dsn, flags=re.I)
 
 
 def test_database_connection(dsn: str | None = None) -> dict[str, Any]:
@@ -1103,7 +1104,8 @@ def _sync_failed(what: str, error: Exception, update_progress_cb: Optional[Calla
     print(f"[Supabase Sync] Error updating {what.strip()}:", error)
     if update_progress_cb:
         update_progress_cb(f"เกิดข้อผิดพลาดในการซิงค์{what}สู่ Supabase", 100, 100, f"Supabase error: {error}")
-    return 0
+    # the local file is already saved: fail the step so the admin sees the database is behind
+    raise error
 
 
 def _by_code(schools: list[dict] | None) -> dict[str, dict]:

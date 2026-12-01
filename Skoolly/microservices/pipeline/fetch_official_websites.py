@@ -430,9 +430,8 @@ def resolve_all_official_websites(update_progress):
             s = future_to_school[future]
             try:
                 results_map[s.get("school_code", "")] = future.result()
-            except Exception as e:
+            except Exception as e:   # left out of results_map: the school keeps its old link and check
                 print(f"[Websites] {s.get('school_code')}: {e}")
-                results_map[s.get("school_code", "")] = ("", "Not Found", {})
 
     by_source, by_state = {}, {}
     for idx, s in enumerate(schools, 1):
@@ -441,7 +440,13 @@ def resolve_all_official_websites(update_progress):
         en_name = s.get("school_name_en", "")
         display_name = f"{th_name} ({en_name})" if en_name else th_name
 
-        url, source, page = results_map.get(code, ("", "Not Found", {}))
+        if code not in results_map:
+            # a lookup that crashed says nothing about the link: don't let it become "no website"
+            by_state["ค้นหาไม่สำเร็จ"] = by_state.get("ค้นหาไม่สำเร็จ", 0) + 1
+            update_progress(f"ตรวจสอบเว็บไซต์ ({idx}/{total})", idx, total,
+                            f"[{idx}/{total}] [รหัส: {code}] {display_name} -> ค้นหาไม่สำเร็จ ใช้ข้อมูลเดิม")
+            continue
+        url, source, page = results_map[code]
         _record(s, url, source, page)
         url = s.get("website") or ""
         state = s["website_check"] or "ไม่มีลิงก์"

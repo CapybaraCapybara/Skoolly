@@ -61,7 +61,6 @@ from website_registry import (  # type: ignore
     get_full_registry_status,
     verify_or_update_school_url,
     remember_restored_url,
-    bulk_sync_from_reference_txt,
     run_bulk_health_check,
     get_health_state,
     save_link_health,
@@ -225,7 +224,7 @@ def _run_job(steps):
 def _start_job(task, first_log, steps):
     """Runs `steps` ([(label, fn(progress))]) in a background thread unless a job is running."""
     with state_lock:
-        if scraper_state["is_running"] or _editing:
+        if scraper_state["is_running"] or _editing or get_health_state()["is_running"]:
             return JSONResponse(status_code=400, content=BUSY)
         scraper_state.update(is_running=True, task=task, current=0, total=100, percent=0, log=first_log,
                              logs=[f"[{time.strftime('%H:%M:%S')}] {first_log}"])
@@ -253,7 +252,7 @@ def step_fetch_opec(progress, import_to_supabase=True):
     execute_opec_import(records=records, publish_initial=True, progress_callback=progress)
     _sync(progress, "แหล่งที่มาของข้อมูล", update_supabase_school_sources, records)
     # Only a fresh OPEC list says which schools OPEC dropped; step_import's file on disk may be old
-    presence = mark_opec_presence([r.get("school_code") for r in records])
+    presence = mark_opec_presence([r.get("school_code") for r in records if not r.get("opec_missing")])
     if presence["missing_still_shown"]:
         progress("ดึงข้อมูลจาก OPEC เสร็จแล้ว", 100, 100,
                  f"มีโรงเรียนที่ไม่อยู่ในรายชื่อ OPEC แล้ว {presence['missing_still_shown']} แห่ง "
@@ -538,12 +537,12 @@ def api_verify_website(payload: VerifyWebsitePayload):
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
-@app.post("/api/websites/sync-registry", dependencies=[Depends(_idle_edit)])
-def api_sync_registry():
-    return bulk_sync_from_reference_txt()
-
 @app.post("/api/websites/health-check")
 def api_start_health_check():
+    # both write link health: a job's website step must not run alongside it (_start_job checks the other way)
+    with state_lock:
+        if scraper_state["is_running"] or _editing:
+            raise HTTPException(status_code=409, detail=BUSY["detail"])
     threading.Thread(target=run_bulk_health_check, daemon=True).start()
     return {"status": "started"}
 

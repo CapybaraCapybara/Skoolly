@@ -215,17 +215,6 @@ export async function verifySchoolWebsite(
   });
 }
 
-export async function syncWebsiteRegistryFromText(): Promise<{
-  status: string;
-  synced_local: number;
-  synced_supabase: number;
-  total_in_file: number;
-}> {
-  return request(`/api/websites/sync-registry`, "ไม่สามารถซิงค์ข้อมูลจาก schoolAndURL.txt ได้", {
-    method: "POST",
-  });
-}
-
 export async function triggerWebsiteHealthCheck(): Promise<{ status: string }> {
   return request(`/api/websites/health-check`, "ไม่สามารถเริ่มตรวจเช็คสุขภาพเว็บไซต์ได้", {
     method: "POST",

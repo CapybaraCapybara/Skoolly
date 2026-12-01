@@ -195,12 +195,14 @@ export function AdminPage({
       }));
       setSchools(mapped.filter((s) => s.status !== "archived"));
       setClosedSchools(mapped.filter((s) => s.status === "archived"));
-    } catch (err) {
+    } catch (err: any) {
       console.error("[AdminPage] Failed to load schools:", err);
+      // an empty list next to Sync/Clear would look like an empty database
+      showToast(`โหลดรายชื่อโรงเรียนไม่สำเร็จ: ${err?.message || "ต่อ backend ไม่ได้"}`);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [showToast]);
 
   // Poll progress
   const pollProgress = useCallback(async () => {

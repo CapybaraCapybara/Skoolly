@@ -208,6 +208,7 @@ export default function App() {
     const school = schools.find((s) => s.id === view.id);
     pageContent = school ? (
       <SchoolDetailPage
+        key={school.id}
         school={school}
         onBack={goHome}
         onForum={goForum}

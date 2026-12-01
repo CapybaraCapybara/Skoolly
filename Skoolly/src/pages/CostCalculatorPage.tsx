@@ -400,10 +400,19 @@ export function CostCalculatorPage({
     return calculateSchoolCosts(currentSchool, calcState);
   }, [currentSchool, calcState]);
 
-  const handleShare = () => {
-    navigator.clipboard.writeText(window.location.href);
-    setCopiedNotification(true);
-    setTimeout(() => setCopiedNotification(false), 2500);
+  const handleShare = async () => {
+    // the school picked in the dropdown, not the one the page was opened with (the hash isn't updated)
+    // #calculator/<id> takes a schoolsApi id; getSchools() is cached, so this costs no request
+    const schools = currentSchool ? await getSchools().catch(() => []) : [];
+    const id = schools.find((s) => s.schoolCode === currentSchool?.school_code)?.id;
+    const url = `${location.origin}${location.pathname}#calculator${id ? `/${id}` : ""}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedNotification(true);
+      setTimeout(() => setCopiedNotification(false), 2500);
+    } catch {
+      window.prompt("คัดลอกลิงก์นี้", url);   // clipboard blocked (permission or plain http)
+    }
   };
 
   const handlePrint = () => {

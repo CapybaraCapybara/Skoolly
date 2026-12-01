@@ -7,7 +7,6 @@ import {
   ExternalLink,
   Search,
   RefreshCw,
-  Upload,
   Check,
   Edit2,
   ShieldCheck,
@@ -21,11 +20,9 @@ import type { WebsiteRegistryItem, WebsiteRegistryResponse, WebsiteHealthState }
 import {
   getWebsiteRegistry,
   verifySchoolWebsite,
-  syncWebsiteRegistryFromText,
   triggerWebsiteHealthCheck,
   getWebsiteHealthCheckStatus,
 } from "@/api/adminApi";
-import { ConfirmActionModal } from "@/components/admin/ConfirmActionModal";
 
 interface AdminUrlVerificationModalProps {
   isOpen: boolean;
@@ -45,8 +42,6 @@ export function AdminUrlVerificationModal({
   const [search, setSearch] = useState("");
   const [activeTab, setActiveTab] = useState<FilterTab>("all");
   const [actionLoadingCode, setActionLoadingCode] = useState<string | null>(null);
-  const [isSyncingAll, setIsSyncingAll] = useState(false);
-  const [confirmSync, setConfirmSync] = useState(false);
   const [healthCheckState, setHealthCheckState] = useState<WebsiteHealthState | null>(null);
   const [isStartingHealthCheck, setIsStartingHealthCheck] = useState(false);
   const [editingCode, setEditingCode] = useState<string | null>(null);
@@ -97,27 +92,33 @@ export function AdminUrlVerificationModal({
   };
 
   // Poll Health Check while running
+  // Next poll only after the last answer (no overlapping requests); stops when the modal closes
   useEffect(() => {
-    let timer: number | null = null;
-    if (healthCheckState?.is_running) {
-      timer = window.setInterval(async () => {
-        try {
-          const status = await getWebsiteHealthCheckStatus();
-          setHealthCheckState(status);
-          if (!status.is_running) {
-            await loadData();
-            if (onDataChanged) onDataChanged();
-            showMsg(status.message || "ตรวจลิงก์เสร็จแล้ว");
-          }
-        } catch (e) {
-          // ignore polling errors
+    if (!isOpen || !healthCheckState?.is_running) return;
+    let stopped = false;
+    let timer: number | undefined;
+    const poll = async () => {
+      try {
+        const status = await getWebsiteHealthCheckStatus();
+        if (stopped) return;
+        setHealthCheckState(status);
+        if (!status.is_running) {
+          await loadData();
+          if (onDataChanged) onDataChanged();
+          showMsg(status.message || "ตรวจลิงก์เสร็จแล้ว");
+          return;
         }
-      }, 1500);
-    }
-    return () => {
-      if (timer !== null) window.clearInterval(timer);
+      } catch {
+        // a missed poll is retried below
+      }
+      if (!stopped) timer = window.setTimeout(poll, 1500);
     };
-  }, [healthCheckState?.is_running, loadData, onDataChanged]);
+    timer = window.setTimeout(poll, 1500);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [isOpen, healthCheckState?.is_running, loadData, onDataChanged]);
 
   // Handle single URL verify
   const handleVerify = async (item: WebsiteRegistryItem) => {
@@ -153,22 +154,6 @@ export function AdminUrlVerificationModal({
       showMsg(err.message || "เกิดข้อผิดพลาดในการบันทึก", "error");
     } finally {
       setActionLoadingCode(null);
-    }
-  };
-
-  // Handle bulk sync from schoolAndURL.txt
-  const handleBulkSync = async () => {
-    setConfirmSync(false);
-    setIsSyncingAll(true);
-    try {
-      const res = await syncWebsiteRegistryFromText();
-      showMsg(`ซิงค์แล้ว (ในเครื่อง +${res.synced_local}, Supabase +${res.synced_supabase})`);
-      await loadData();
-      if (onDataChanged) onDataChanged();
-    } catch (err: any) {
-      showMsg(err.message || "เกิดข้อผิดพลาดในการซิงค์ข้อมูล", "error");
-    } finally {
-      setIsSyncingAll(false);
     }
   };
 
@@ -255,22 +240,6 @@ export function AdminUrlVerificationModal({
                   ? `กำลังตรวจ (${healthCheckState.percent}%)`
                   : "ตรวจทุกลิงก์"}
               </span>
-            </button>
-
-            {/* Sync from txt button */}
-            <button
-              type="button"
-              onClick={() => setConfirmSync(true)}
-              disabled={isSyncingAll}
-              className="px-3.5 py-2 rounded-xl bg-white hover:bg-stone-50 text-warm-charcoal border border-warm-accent text-xs font-semibold shadow-xs transition-all flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-              title="ซิงค์ URL จาก schoolAndURL.txt เข้า Supabase"
-            >
-              {isSyncingAll ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-stone-500" />
-              ) : (
-                <Upload className="w-3.5 h-3.5 text-stone-500" />
-              )}
-              <span>ซิงค์ไฟล์อ้างอิง</span>
             </button>
 
             {/* Refresh */}
@@ -790,19 +759,6 @@ export function AdminUrlVerificationModal({
           </button>
         </div>
       </div>
-
-      <ConfirmActionModal
-        isOpen={confirmSync}
-        onClose={() => setConfirmSync(false)}
-        onConfirm={handleBulkSync}
-        title="ซิงค์ URL จากไฟล์อ้างอิง?"
-        description="นำ URL ใน reference/schoolAndURL.txt เข้า Supabase และไฟล์ข้อมูลในเครื่อง โรงเรียนที่ลิงก์เปลี่ยนจะได้เวอร์ชันใหม่"
-        confirmText="ซิงค์"
-        cancelText="ยกเลิก"
-        variant="primary"
-        iconType="database"
-        isLoading={isSyncingAll}
-      />
     </div>
   );
 }

@@ -763,14 +763,18 @@ def refresh_overture_index():
 
 _ov_lock = threading.Lock()
 _ov = None
+_ov_empty = None          # (when, index) of the last load that found nothing
+OV_RETRY_S = 600          # don't redo the S3 listing + parquet scan for every school of a 30-thread run
 
 
 def load_overture_index():
     """The cached Thai school places plus lookup indexes by domain, phone, Facebook page and grid cell."""
-    global _ov
+    global _ov, _ov_empty
     with _ov_lock:
         if _ov is not None:
             return _ov
+        if _ov_empty and time.time() - _ov_empty[0] < OV_RETRY_S:
+            return _ov_empty[1]
         stale = not os.path.exists(OVERTURE_CACHE) or time.time() - os.path.getmtime(OVERTURE_CACHE) > OVERTURE_TTL_S
         if stale:
             try:
@@ -788,7 +792,10 @@ def load_overture_index():
                 for v in r[k + "s" if k != "facebook" else "facebook"]:
                     idx[k].setdefault(v, []).append(i)
             idx["cell"].setdefault((int(r["lat"] * 10), int(r["lon"] * 10)), []).append(i)
-        _ov = idx if rows else None   # an empty index is not kept: the next call tries again
+        if rows:
+            _ov = idx
+        else:
+            _ov_empty = (time.time(), idx)   # tried again after OV_RETRY_S, not on the next call
         return idx
 
 

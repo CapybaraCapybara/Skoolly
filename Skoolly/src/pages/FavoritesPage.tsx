@@ -82,6 +82,8 @@ export function FavoritesPage({
     const list = Array.from(new Set(favSchools.map((s) => s.curriculum).filter(Boolean)));
     return list;
   }, [favSchools]);
+  // a curriculum whose last favorite was removed is no longer an option: filter as "all"
+  const curriculum = curriculums.includes(selectedCurriculum) ? selectedCurriculum : "all";
 
   // Filtered & Sorted schools
   const displayedSchools = useMemo(() => {
@@ -95,8 +97,8 @@ export function FavoritesPage({
         (s.curriculum && s.curriculum.toLowerCase().includes(q));
 
       const matchesCurriculum =
-        selectedCurriculum === "all" ||
-        s.curriculum.toLowerCase() === selectedCurriculum.toLowerCase();
+        curriculum === "all" ||
+        s.curriculum.toLowerCase() === curriculum.toLowerCase();
 
       return matchesSearch && matchesCurriculum;
     });
@@ -112,7 +114,7 @@ export function FavoritesPage({
     });
 
     return result;
-  }, [favSchools, searchQuery, selectedCurriculum, sortBy]);
+  }, [favSchools, searchQuery, curriculum, sortBy]);
 
   // Statistics calculation for KPI cards
   const stats = useMemo(() => {
@@ -342,7 +344,7 @@ export function FavoritesPage({
                 <div className="flex items-center gap-1.5 bg-white border border-warm-accent rounded-xl px-2.5 py-1.5 text-xs">
                   <Filter className="w-3.5 h-3.5 text-warm-bronze" />
                   <select
-                    value={selectedCurriculum}
+                    value={curriculum}
                     onChange={(e) => setSelectedCurriculum(e.target.value)}
                     className="bg-transparent font-medium text-warm-charcoal focus:outline-none cursor-pointer"
                   >
@@ -376,7 +378,7 @@ export function FavoritesPage({
               <span>
                 แสดง {displayedSchools.length} จาก {favSchools.length} แห่ง
               </span>
-              {(searchQuery || selectedCurriculum !== "all") && (
+              {(searchQuery || curriculum !== "all") && (
                 <button
                   onClick={() => {
                     setSearchQuery("");

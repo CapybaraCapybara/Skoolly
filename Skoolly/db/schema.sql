@@ -932,7 +932,8 @@ create policy report_submissions_insert on community.report_submissions
 drop policy if exists audit_admin_read on ops.audit_log;
 create policy audit_admin_read on ops.audit_log for select using (user_data.is_admin());
 drop policy if exists audit_insert_only on ops.audit_log;
-create policy audit_insert_only on ops.audit_log for insert with check (true);
+-- เขียนได้เฉพาะแอดมิน (trigger log_school_change เขียนด้วยสิทธิ์คนแก้) และ backend ที่ข้าม RLS
+create policy audit_insert_only on ops.audit_log for insert with check (user_data.is_admin());
 -- ไม่มี policy สำหรับ UPDATE/DELETE = ทำไม่ได้เลยผ่าน API
 
 

@@ -372,18 +372,20 @@ def fetch_opec_schools(update_progress):
     """
     update_progress("กำลังเริ่มเชื่อมต่อระบบ OPEC...", 0, 100, "กำลังเชื่อมต่อ school.opec.go.th...")
     previous = {str(s.get("school_code") or "").strip(): s for s in load_schools()}
+    # schools already missing from OPEC's list don't count towards "OPEC answered badly"
+    listed = {c: s for c, s in previous.items() if not s.get("opec_missing")}
 
     update_progress("กำลังดึงรายชื่อโรงเรียนจาก OPEC API...", 10, 100, "ส่งคำขอค้นหาโรงเรียนประเภทนานาชาติ...")
     intl_schools = search_international_schools()
     total_schools = len(intl_schools)
     # A short list means OPEC answered badly, not that a fifth of the schools closed overnight
-    if total_schools == 0 or total_schools < 0.8 * len(previous):
-        raise RuntimeError(f"OPEC ส่งรายชื่อโรงเรียนนานาชาติมา {total_schools} แห่ง (เดิมมี {len(previous)} แห่ง) "
+    if total_schools == 0 or total_schools < 0.8 * len(listed):
+        raise RuntimeError(f"OPEC ส่งรายชื่อโรงเรียนนานาชาติมา {total_schools} แห่ง (เดิมมี {len(listed)} แห่ง) "
                            "ดูผิดปกติ จึงไม่บันทึกทับข้อมูลเดิม")
     # One province answering an empty list would drop its schools, with their checked pins and websites
     found = {str(s.get("schoolCode", "")).strip() for s in intl_schools}
-    had = Counter(p.get("province") for p in previous.values())
-    missing = Counter(p.get("province") for c, p in previous.items() if c not in found)
+    had = Counter(p.get("province") for p in listed.values())
+    missing = Counter(p.get("province") for c, p in listed.items() if c not in found)
     gone = [prov for prov, n in had.items() if prov and n >= 2 and missing[prov] == n]
     if gone:
         raise RuntimeError(f"OPEC ไม่ส่งโรงเรียนของจังหวัด {', '.join(gone)} มาเลยสักแห่ง ดูผิดปกติ "
@@ -402,23 +404,31 @@ def fetch_opec_schools(update_progress):
             sch_name = res_school.get('schoolNameTh', '')
             if not res_school.get("_detail_ok") and code in previous:
                 # Half a profile would blank fields we already know: keep the old record
-                records.append(previous[code])
+                records.append({k: v for k, v in previous[code].items() if k != "opec_missing"})
                 kept_old += 1
                 msg = f"[{completed_count}/{total_schools}] ดึงรายละเอียดไม่สำเร็จ ใช้ข้อมูลเดิม: {sch_name}"
             else:
-                records.append(merge_with_previous(build_pure_opec_record(res_school), previous.get(code)))
+                merged = merge_with_previous(build_pure_opec_record(res_school), previous.get(code))
+                merged.pop("opec_missing", None)   # listed again
+                records.append(merged)
                 msg = f"[{completed_count}/{total_schools}] ดึงสำเร็จ: {sch_name}"
             pct = 20 + int((completed_count / total_schools) * 75)
             update_progress(f"ดึงข้อมูลโปรไฟล์และสถิติเชิงลึก ({completed_count}/{total_schools})", pct, 100, msg)
+
+    # A school OPEC didn't list this time keeps its checked pin, name and website; mark_opec_presence dates it
+    # in the database and an admin decides whether it closed. Dropping it here would lose that work.
+    dropped = 0
+    for code, old in previous.items():
+        if code not in found:
+            dropped += not old.get("opec_missing")
+            records.append({**old, "opec_missing": True})
 
     final_sorted = sorted(records, key=lambda x: str(x.get("school_code", "")))
     for i, r in enumerate(final_sorted, 1):
         r["no"] = i
     save_schools(final_sorted)
 
-    codes = {str(r.get("school_code")) for r in final_sorted}
-    added = len(codes - set(previous))
-    dropped = len(set(previous) - codes)
+    added = len(found - set(previous))
     recheck = sum(1 for r in final_sorted if not r.get("gps_method") and not r.get("gps_locked"))
     update_progress("ดึงข้อมูลจาก OPEC เสร็จแล้ว", 100, 100, (
         f"บันทึกข้อมูลโรงเรียนนานาชาติ {len(final_sorted)} แห่ง (ใหม่ {added}, ไม่อยู่ใน OPEC แล้ว {dropped}, "

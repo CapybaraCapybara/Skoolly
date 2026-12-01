@@ -13,7 +13,7 @@ import time
 from typing import Dict, Any
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from data_manager import load_schools, save_schools
-from supabase_sync import get_current_dsn, psycopg, dict_row, db_connect, admin_edit, tag_versions
+from supabase_sync import get_current_dsn, psycopg, dict_row, db_connect, admin_edit
 from fetch_official_websites import reset_verified_registry, check_link
 
 health_lock = threading.Lock()
@@ -333,62 +333,6 @@ def remember_restored_url(school_code: str, website: str, source: str) -> None:
         conn.commit()
     _keep_local_copies(school_code, website or "", source or "Verified Official Registry")
 
-def bulk_sync_from_reference_txt() -> Dict[str, Any]:
-    """
-    Imports all 284 URLs from reference/schoolAndURL.txt directly into Supabase and local JSON
-    as 'Verified Official Registry'.
-    """
-    txt_entries = read_school_and_url_txt()
-    if not txt_entries:
-        return {"status": "error", "message": "ไม่พบไฟล์ reference/schoolAndURL.txt"}
-
-    schools = load_schools() or []
-    synced_local = 0
-    for s in schools:
-        code = str(s.get("school_code") or s.get("opec_school_code") or "").strip()
-        if code in txt_entries:
-            ref_url = txt_entries[code].get("url", "").strip()
-            if ref_url:
-                s["website"] = ref_url
-                s["website_source"] = "Verified Official Registry"
-                s["last_updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
-                synced_local += 1
-    save_schools(schools)
-
-    # Sync to Supabase
-    dsn = get_current_dsn()
-    synced_supabase = 0
-    if dsn and psycopg:
-        try:
-            with db_connect(dsn) as conn:
-                with conn.cursor() as cur:
-                    tag_versions(cur, "bulk_import", "registry_sync")   # a changed link becomes a version
-                    for code, e in txt_entries.items():
-                        url = e.get("url", "").strip()
-                        if url:
-                            cur.execute(
-                                """
-                                UPDATE school_data.schools
-                                SET official_website_url = %(web)s,
-                                    website_source = 'Verified Official Registry',
-                                    updated_at = NOW()
-                                WHERE opec_school_code = %(code)s
-                                """,
-                                {"web": url, "code": code}
-                            )
-                            synced_supabase += 1
-                    conn.commit()
-        except Exception as e:
-            print("[Website Registry] Supabase bulk sync error:", e)
-    reset_verified_registry()
-
-    return {
-        "status": "success",
-        "synced_local": synced_local,
-        "synced_supabase": synced_supabase,
-        "total_in_file": len(txt_entries),
-    }
-
 def get_health_state() -> Dict[str, Any]:
     """Returns the current state of the health check background task."""
     return dict(health_state)
@@ -439,13 +383,19 @@ def _write_health(dsn, rows) -> int:
         with conn.cursor() as cur:
             changed = 0
             for code, status_code, is_broken, reason in rows:
+                # A school no admin has verified yet has no registry row: create it (unverified) so its check is kept
                 cur.execute("""
-                    UPDATE school_data.official_website_registry
-                    SET http_status = %(status)s,
-                        is_broken = %(broken)s,
-                        error_reason = %(reason)s,
+                    INSERT INTO school_data.official_website_registry
+                        (school_code, school_name_th, school_name_en, website_url, is_verified, source,
+                         http_status, is_broken, error_reason, last_checked_at)
+                    SELECT opec_school_code, name_th, name_en, COALESCE(official_website_url, ''), false, 'Website Step',
+                           %(status)s, %(broken)s, %(reason)s, NOW()
+                    FROM school_data.schools WHERE opec_school_code = %(code)s
+                    ON CONFLICT (school_code) DO UPDATE
+                    SET http_status = EXCLUDED.http_status,
+                        is_broken = EXCLUDED.is_broken,
+                        error_reason = EXCLUDED.error_reason,
                         last_checked_at = NOW()
-                    WHERE school_code = %(code)s
                 """, {"status": status_code, "broken": is_broken, "reason": reason, "code": code})
                 changed += cur.rowcount
         conn.commit()
