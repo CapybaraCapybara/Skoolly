@@ -708,6 +708,18 @@ FEE_YEAR = re.compile(rf"{_FEE_WORD}[^\n]{{0,40}}?\b(20\d\d)\s*[/-]\s*(?:20)?\d\
                       re.IGNORECASE)
 
 
+def amounts_in(scraped_text: str) -> set:
+    """Every whole number written in the text, however it is grouped: "289,000", "289.000", "99 000", "120K".
+    Each number is read as one token, so "394,650 789,300" stays two numbers instead of one long one."""
+    found = set()
+    # whole part grouped by one separator throughout, or by spaces, or plain; then decimals; then "K"
+    number = r"(?<![\d.,])(\d{1,3}(?:([,.])\d{3})(?:\2\d{3})*|\d{1,3}(?:[  ]\d{3})+(?![\d,]|\.\d)|\d+)(\.\d+)?(\s?[kK]\b)?"
+    for m in re.finditer(number, scraped_text):
+        value = int(re.sub(r"\D", "", m.group(1)))
+        found.add(round(float(f"{value}{m.group(3) or ''}") * 1000) if m.group(4) else value)
+    return found
+
+
 def drop_assumed_annuals(rows, scraped_text: str) -> list:
     """Blanks annual_thb where the model multiplied a per-term fee by a term count the text never states
     (Lamai: "Amount to be Paid Per Term", annual = x3). Only rows whose per-term price is in the page text:
@@ -715,8 +727,8 @@ def drop_assumed_annuals(rows, scraped_text: str) -> list:
     in the text, the guard must still run). Returns the grade labels blanked."""
     if TERM_COUNT_EVIDENCE.search(scraped_text):
         return []
-    digits = re.sub(r"(?<=\d)[,.](?=\d{3})", "", scraped_text)
-    in_text = lambda v: re.search(rf"(?<!\d){int(v)}(?!\d)", digits)
+    written = amounts_in(scraped_text)
+    in_text = lambda v: int(v) in written
     blanked = []
     for g in rows or []:
         annual, per = g.get("annual_thb"), g.get("semester_thb")
@@ -727,12 +739,25 @@ def drop_assumed_annuals(rows, scraped_text: str) -> list:
     return blanked
 
 
+TERM_AMOUNT = re.compile(r"term\s*\d\s*:?\s*(?:thb|฿)?\s*(\d{1,3}(?:[,. ]\d{3})+|\d{4,7})", re.IGNORECASE)
+
+
+def terms_before_annual(scraped_text: str, annual) -> list:
+    """The term amounts listed on the page right before this annual figure ("Term 1: THB 73,720 Term 2: THB 73,720
+    Term 3: THB 36,860 Annually: THB 174,600"), or [] when no such run sits just before it."""
+    # shortcut: the annual must be written with commas ("174,600"), extend if a site writes "174.600" or "174600"
+    run = rf"((?:{TERM_AMOUNT.pattern}[^\d\n]{{0,15}}\n?){{2,4}})[^\d]{{0,40}}?{int(annual):,}(?!\d)"
+    for m in re.finditer(run, scraped_text, re.IGNORECASE):
+        return [int(re.sub(r"\D", "", t)) for t in TERM_AMOUNT.findall(m.group(1))]
+    return []
+
+
 def prefer_regular_annual(rows, scraped_text: str) -> list:
     """Where the page states a term price's full-year total and the model took a lower annual figure, that
     figure is a pay-the-year-upfront discount (Lighthouse: 3 x 116,000 = 348,000, or 313,000 paid at once):
     annual_thb becomes the stated total, the discounted price goes to notes. Returns the labels changed."""
-    digits = re.sub(r"(?<=\d)[,. ](?=\d{3})", "", scraped_text)
-    in_text = lambda v: re.search(rf"(?<!\d){int(v)}(?!\d)", digits)
+    written = amounts_in(scraped_text)
+    in_text = lambda v: int(v) in written
     changed = []
     for g in rows or []:
         annual, per = g.get("annual_thb"), g.get("semester_thb")
@@ -740,10 +765,79 @@ def prefer_regular_annual(rows, scraped_text: str) -> list:
             continue
         # the smallest term count whose total is above the annual figure, and a discount under one term's price
         full = next((per * n for n in (2, 3, 4) if per * (n - 1) < annual < per * n), None)
-        if full and in_text(full):
+        # terms of different sizes, each on the page (ISP: 73,720 + 73,720 + 36,860 = 184,300, 174,600 a year upfront)
+        terms = [int(re.sub(r"\D", "", t)) for t in TERM_AMOUNT.findall(g.get("notes") or "")]
+        # read off the page instead: listed in the notes so check_fee_amounts can see where the total came from
+        listed = "" if terms else ", ".join(f"Term {i}: {t:,}" for i, t in enumerate(terms_before_annual(scraped_text, annual), 1))
+        terms = terms or [int(re.sub(r"\D", "", t)) for t in TERM_AMOUNT.findall(listed)]
+        terms_ok = len(terms) >= 2 and all(in_text(t) for t in terms)
+        if terms_ok and 0.75 * sum(terms) <= annual < sum(terms):
+            why = f"paid upfront for the whole year: {int(annual):,}"
+        elif terms_ok and annual != sum(terms) and not in_text(annual):
+            # a total the page never writes, e.g. Term 1 x 3 when Term 3 is half (ISP v8: 221,160 instead of 184,300)
+            why = "annual = the term payments on the site added up"
+        else:
+            why = None
+        if why:
+            g["notes"] = f"{g.get('notes') or ''} ({why}{'; ' + listed if listed else ''})".strip()
+            g["annual_thb"] = sum(terms)
+            changed.append(g.get("grade_level"))
+        elif full and in_text(full):
             g["notes"] = f"{g.get('notes') or ''} (paid upfront for the whole year: {int(annual):,})".strip()
             g["annual_thb"] = full
             changed.append(g.get("grade_level"))
+    return changed
+
+
+# "Term 1: 13 August – 18 December", "Semester 2 (January - June)": a term named with its dates
+TERM_WITH_DATE = re.compile(r"\b(?:term|semester)\s*([1-4])\b[\s:\-–(]*(?:\d{1,2}(?:st|nd|rd|th)?\s+)?"
+                            r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b", re.IGNORECASE)
+
+
+def terms_from_dates(scraped_text: str) -> Optional[int]:
+    """How many terms a year, from a term-dates list on the page (Hampton: Term 1 and Term 2 with their dates, the
+    fee "192,100 per term"). Only a complete run 1..n with n in 2-4, so a stray "Term 3 starts 5 April" alone
+    proves nothing."""
+    found = {int(n) for n in TERM_WITH_DATE.findall(scraped_text)}
+    n = max(found, default=0)
+    return n if 2 <= n <= 4 and found == set(range(1, n + 1)) else None
+
+
+NOT_OFFERED = re.compile(r"not (?:yet |be )?(?:offered|open)\b|ยังไม่เปิด|ไม่เปิด(?:รับ|สอน)", re.IGNORECASE)
+
+
+def drop_not_offered(rows) -> list:
+    """Rows the model itself notes as not offered this year (Jataka: Year 1-6 "Provisional rate, not offered for
+    2026-2027"): a parent can't enrol there, so the price isn't a fee. Returns the labels removed."""
+    gone = [g for g in rows or [] if NOT_OFFERED.search(str(g.get("notes") or ""))]
+    for g in gone:
+        rows.remove(g)
+    return [g.get("grade_level") for g in gone]
+
+
+def align_same_term_price(rows, scraped_text: str) -> list:
+    """Rows with the same per-term price must cost the same a year. SIS: Grade 11 and 12 are both 394,650 a term,
+    billed twice (789,300), but Grade 12 got x3 = 1,183,950. The yearly figure written on the page wins; with
+    none or several there, the yearly figures of that price are blanked rather than one of them guessed.
+    Returns the labels changed."""
+    written = amounts_in(scraped_text)
+    in_text = lambda v: int(v) in written
+    groups = {}
+    for g in rows or []:
+        if g.get("semester_thb") and g.get("annual_thb"):
+            groups.setdefault(g["semester_thb"], []).append(g)
+    changed = []
+    for same in groups.values():
+        annuals = {g["annual_thb"] for g in same}
+        if len(annuals) < 2:
+            continue
+        written = {a for a in annuals if in_text(a)}
+        keep = written.pop() if len(written) == 1 else None
+        for g in same:
+            if g["annual_thb"] != keep:
+                g["notes"] = f"{g.get('notes') or ''} (yearly total {int(g['annual_thb']):,} dropped: another grade with the same term fee costs {f'{int(keep):,}' if keep else 'a different amount'} a year)".strip()
+                g["annual_thb"] = keep
+                changed.append(g.get("grade_level"))
     return changed
 
 
@@ -757,14 +851,16 @@ def check_fee_amounts(rows, scraped_text: str, has_attachments: bool) -> tuple[l
     isn't here, so the row is kept and marked UNCHECKED_FEE_NOTE for the reviewer.
     shortcut: images and scanned PDFs are not read into text, add OCR to check them (reference/roadmap.md).
     Returns (labels blanked as made up, labels marked unchecked); a row left with no amount is removed."""
-    digits = re.sub(r"(?<=\d)[,.  ](?=\d{3}(?!\d))", "", scraped_text)
-    thousands = {round(float(k) * 1000) for k in re.findall(r"(?<![\d.])(\d{1,4}(?:\.\d{1,3})?)\s?[kK]\b", scraped_text)}
-    in_text = lambda v: int(v) in thousands or re.search(rf"(?<!\d){int(v)}(?!\d)", digits)
+    written = amounts_in(scraped_text)
+    in_text = lambda v: int(v) in written
     blanked, unchecked = [], []
     for g in list(rows or []):
         annual, per = g.get("annual_thb"), g.get("semester_thb")
         per_ok = not per or in_text(per)
-        annual_ok = not annual or in_text(annual) or (per and per_ok and any(abs(annual - per * n) < 1 for n in (2, 3, 4)))
+        terms = [int(re.sub(r"\D", "", t)) for t in TERM_AMOUNT.findall(g.get("notes") or "")]
+        annual_ok = (not annual or in_text(annual) or (per and per_ok and any(abs(annual - per * n) < 1 for n in (2, 3, 4)))
+                     # unequal terms added up by prefer_regular_annual (ISP: 73,720 + 73,720 + 36,860)
+                     or (len(terms) >= 2 and all(in_text(t) for t in terms) and annual == sum(terms)))
         if per_ok and annual_ok:
             continue
         if has_attachments:
@@ -1136,6 +1232,8 @@ Extract:
    - A figure is per term/semester/installment only when the content labels it so. A heading such as
      "two installments per academic year" says how the year's fee may be paid; it does not make the listed
      figures per-installment amounts.
+   - Leave out a grade the content says is not offered or not open this year ("not offered for 2026-2027",
+     "opening 2028"), even when a provisional price is shown for it.
    - If the content shows fees for more than one academic year, use the latest. If it names a later year's fees
      that are not in the content (e.g. a button or link "2026/2027 Tuition Fees" whose table you cannot see),
      say so in confidence_reasoning and give a confidence of 0.5 or lower: the fees you extracted are outdated.
@@ -1735,6 +1833,14 @@ def scrape_endpoint(req: ScrapeRequest):
                     extraction["terms_per_year"] = None
                     add_log("assumed_annual_dropped", f"blanked {len(blanked)} annual fees: the page never says how many terms",
                             reasoning=", ".join(map(str, blanked))[:300], status="warning")
+                closed = drop_not_offered(extraction.get("tuition_by_grade"))
+                if closed:
+                    add_log("not_offered_dropped", f"removed {len(closed)} grades the site says are not offered",
+                            reasoning=", ".join(map(str, closed))[:300], status="warning")
+                aligned = align_same_term_price(extraction.get("tuition_by_grade"), combined_text)
+                if aligned:
+                    add_log("yearly_total_aligned", f"{len(aligned)} grades had another yearly total for the same term fee",
+                            reasoning=", ".join(map(str, aligned))[:300], status="warning")
                 made_up, unchecked = check_fee_amounts(extraction.get("tuition_by_grade"), combined_text, bool(attachments))
                 if made_up:
                     add_log("unverified_fee_dropped", f"removed {len(made_up)} tuition amounts not written in the page or PDF text",
@@ -1757,11 +1863,15 @@ def scrape_endpoint(req: ScrapeRequest):
 
                 # Per-term fees: the year's fee is known once the site says how many terms are paid
                 terms = extraction.get("terms_per_year")
+                how = "as the site states"
+                if terms not in (2, 3, 4) and (dated := terms_from_dates(combined_text)):
+                    terms, how = dated, "from the term dates on the site"
+                    extraction["terms_per_year"] = terms
                 if terms in (2, 3, 4):
                     for g in extraction.get("tuition_by_grade", []):
                         if not g.get("annual_thb") and g.get("semester_thb"):
                             g["annual_thb"] = g["semester_thb"] * terms
-                            g["notes"] = f"{g.get('notes') or ''} (annual = per-term fee x {terms} terms, as the site states)".strip()
+                            g["notes"] = f"{g.get('notes') or ''} (annual = per-term fee x {terms} terms, {how})".strip()
 
                 annual_values = [
                     g["annual_thb"] for g in extraction.get("tuition_by_grade", [])

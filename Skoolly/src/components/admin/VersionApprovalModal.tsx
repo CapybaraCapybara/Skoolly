@@ -176,7 +176,7 @@ export function VersionApprovalModal({
           )}
           {aboveLicence.length > 0 && (
             <p className="mt-2 text-xs text-[#a8a29e]">
-              ตัดออก {aboveLicence.length} แถว เพราะเป็นชั้นที่สูงกว่าที่ใบอนุญาต สช. ของโรงเรียนนี้เปิดสอน (น่าจะเป็นของวิทยาเขตอื่น):{" "}
+              ตัดออก {aboveLicence.length} แถว เพราะเป็นชั้นที่ใบอนุญาต สช. ของโรงเรียนนี้ไม่ได้เปิดสอน (น่าจะเป็นของวิทยาเขตอื่น):{" "}
               {aboveLicence.map((r) => r.grade_level).join(", ")}
             </p>
           )}

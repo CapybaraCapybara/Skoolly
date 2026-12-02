@@ -1973,16 +1973,32 @@ def _same_web_data(cur, school_id: Any, result_data: dict[str, Any]) -> dict[str
 SITE_HOST = "^(?:https?://)?(?:www[.])?([^/:?#]+)"
 # Last school year (grade_years' 0-16 scale) each licence level reaches
 LEVEL_TOP = {"PRE_K": 1, "KINDERGARTEN": 4, "PRIMARY": 10, "LOWER_SEC": 13, "UPPER_SEC": 16}
+LEVEL_FIRST = {"PRE_K": 0, "KINDERGARTEN": 2, "PRIMARY": 5, "LOWER_SEC": 11, "UPPER_SEC": 14}
 
 
-def rows_above_licence(rows: list[dict], levels: list[str] | None, curriculums: list[str] | None) -> list[dict]:
-    """Tuition rows that start above the highest grade this licence teaches. A group's one fee table hands every
-    campus all its grades (Wells Thong Lo, a nursery-K3 licence, got Grade 1-12). Only the top level is used:
-    OPEC's lower levels are less exact (a Nursery class is often filed under kindergarten)."""
-    top = max((LEVEL_TOP[lv] for lv in levels or [] if lv in LEVEL_TOP), default=None)
-    if top is None:
-        return []
-    return [r for r in rows if (span := grade_span(str(r.get("grade_level") or ""), curriculums or [])) and span[0] > top]
+def rows_outside_licence(rows: list[dict], levels: list[str] | None,
+                         curriculums: list[str] | None) -> tuple[list[dict], list[str]]:
+    """A group's one fee table hands every campus all its grades. Returns (cut, to_check):
+    cut: rows that start above the licence's top grade (Wells Thong Lo, a nursery-K3 licence, got Grade 1-12).
+    to_check: grade labels kept but flagged for the reviewer, because OPEC's levels lag what campuses really
+    teach (Shrewsbury City's primary licence vs its Years 7-9, Lighthouse Phuket's vs Grades 6-9): more than half
+    the row past the top grade, or, for a licence with no kindergarten level, ending over a year before its first
+    grade (TSI Bangkok's Pre-Nursery-Reception; the year's slack is British Year 1 on the อ.3/ป.1 line)."""
+    known = [lv for lv in levels or [] if lv in LEVEL_TOP]
+    if not known:
+        return [], []
+    top = max(LEVEL_TOP[lv] for lv in known)
+    bottom = 0 if {"PRE_K", "KINDERGARTEN"} & set(known) else min(LEVEL_FIRST[lv] for lv in known)
+    cut, to_check = [], []
+    for r in rows:
+        span = grade_span(str(r.get("grade_level") or ""), curriculums or [])
+        if not span:
+            continue
+        if span[0] > top:
+            cut.append(r)
+        elif 2 * max(0, span[1] - top) > span[1] - span[0] + 1 or span[1] < bottom - 1:
+            to_check.append(str(r.get("grade_level")))
+    return cut, to_check
 
 
 def academic_year_label(raw: Any) -> str | None:
@@ -2029,12 +2045,15 @@ def save_scraped_draft_version(school_id: str, result_data: dict[str, Any], dsn:
             # A group site's fee table covers every campus. Only there: a school with a site of its own that lists
             # more grades than its licence has most likely grown since OPEC's record (Mill Hill, Year 8-9).
             # Kept in the snapshot, out of the fee rows, so the reviewer sees what was taken out and why.
-            other_campus = rows_above_licence(result_data.get("tuition_by_grade") or [], found["levels_offered"],
-                                              found["curriculums"]) if found["shared_site"] else []
+            other_campus, licence_check = (rows_outside_licence(result_data.get("tuition_by_grade") or [],
+                                                                found["levels_offered"], found["curriculums"])
+                                           if found["shared_site"] else ([], []))
             if other_campus:
                 result_data = {**result_data,
                                "tuition_by_grade": [r for r in result_data["tuition_by_grade"] if r not in other_campus],
                                "tuition_rows_above_licence": other_campus}
+            if licence_check:   # kept: OPEC's levels may be out of date, the reviewer checks the school's site
+                result_data = {**result_data, "tuition_rows_licence_check": licence_check}
 
             # Same data as the live version or a draft already waiting: log the run, make no new draft
             same = _same_web_data(cur, school_id, result_data)

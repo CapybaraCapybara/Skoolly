@@ -156,6 +156,7 @@ export function SchoolDetailPage({ school, onBack, onForum, onOpenCalculator }: 
   const websiteDate = formatThaiDate(website?.collected_at);
   const websiteApproved = formatThaiDate(website?.approved_at);
   const feeYear = feeYearText(website?.fee_academic_year, website?.collected_at);
+  const perTerm = website?.per_term_fees ?? [];
   const safety = sources?.safety ?? null;
   const programs = sources?.signature_programs ?? null;
   const programCategories = [...new Set((programs ?? []).map((p) => programCategoryLabel(p.category)))];
@@ -595,6 +596,17 @@ export function SchoolDetailPage({ school, onBack, onForum, onOpenCalculator }: 
                       ดูค่าเทอมทุกชั้น →
                     </button>
                   </>
+                ) : perTerm.length > 0 ? (
+                  <>
+                    <div className="text-2xl font-bold text-navy-900">฿{baht(perTerm[0].per_term)}</div>
+                    <div className="text-xs text-slate-500 mt-0.5">ต่อเทอม · เว็บไม่ได้ระบุว่าปีละกี่เทอม</div>
+                    <button
+                      onClick={() => setTab("Fees")}
+                      className="mt-3 w-full py-2 rounded-lg text-xs font-semibold text-teal-700 bg-teal-50 border border-teal-200 hover:bg-teal-100 transition-colors cursor-pointer"
+                    >
+                      ดูค่าเทอมทุกชั้น →
+                    </button>
+                  </>
                 ) : (
                   <>
                     <div className="text-sm font-semibold text-slate-600">ยังไม่มีข้อมูล</div>
@@ -612,7 +624,7 @@ export function SchoolDetailPage({ school, onBack, onForum, onOpenCalculator }: 
             <div className="bg-white rounded-2xl border border-slate-100 p-6 shadow-xs">
               <h2 className="font-semibold text-navy-900 text-lg mb-5">
                 ค่าเทอม
-                {website && detail.fees?.length ? (
+                {website && (detail.fees?.length || perTerm.length) ? (
                   <span className={`ml-2 text-sm font-normal ${feeYear.old ? "text-amber-700" : "text-slate-500"}`}>
                     {feeYear.text}
                     {feeYear.old && " · ปีการศึกษานี้ผ่านไปแล้ว อาจไม่ใช่ราคาปัจจุบัน"}
@@ -644,6 +656,21 @@ export function SchoolDetailPage({ school, onBack, onForum, onOpenCalculator }: 
                       {websiteDate && <> · ข้อมูล ณ {websiteDate}</>}
                     </p>
                   )}
+                </div>
+              ) : perTerm.length > 0 ? (
+                <div className="space-y-2 mb-6">
+                  {perTerm.map((f, i) => (
+                    <div
+                      key={f.grade}
+                      className={`flex justify-between items-center py-3.5 px-4 rounded-xl text-sm ${i % 2 === 0 ? "bg-slate-50" : "bg-white border border-slate-100"}`}
+                    >
+                      <span className="text-slate-700 font-medium">{f.grade}</span>
+                      <span className="font-bold text-navy-900">฿{baht(f.per_term)} / เทอม</span>
+                    </div>
+                  ))}
+                  <p className="pt-2 text-xs text-slate-500">
+                    เว็บไซต์โรงเรียนให้ราคาต่อเทอม แต่ไม่ได้ระบุว่าปีละกี่เทอม จึงไม่มีราคาต่อปี สอบถามจำนวนเทอมได้ที่โรงเรียน
+                  </p>
                 </div>
               ) : (
                 <div className="bg-slate-50 border border-slate-200/60 rounded-xl p-6 text-center mb-6">

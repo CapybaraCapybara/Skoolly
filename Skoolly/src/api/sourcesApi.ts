@@ -71,6 +71,8 @@ export interface SchoolSources {
     approved_at: string | null;
     /** e.g. "2026/27", when the school's page names the year of its fees */
     fee_academic_year?: string | null;
+    /** Per-term fees of a site that never says how many terms a year (so no yearly price); empty otherwise */
+    per_term_fees?: { grade: string; per_term: number }[];
   } | null;
   safety: SchoolSafetyDetail | null;
   /** From the published website version. null = not collected yet; [] = the site mentions none */

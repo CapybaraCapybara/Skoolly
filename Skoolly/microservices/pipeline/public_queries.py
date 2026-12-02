@@ -143,6 +143,11 @@ def fetch_school_sources(opec_code: str, dsn: str | None = None) -> dict[str, An
                        v.data_snapshot->'facilities' AS facilities,
                        v.data_snapshot->'parent_info' AS parent_info,
                        (SELECT max(f.academic_year) FROM school_data.version_fees f WHERE f.version_id = v.version_id) AS fee_academic_year,
+                       -- a site that gives per-term fees and never says how many terms (Lamai): no yearly price to show
+                       (SELECT jsonb_agg(jsonb_build_object('grade', f.grade_label, 'per_term', f.semester_thb) ORDER BY f.semester_thb, f.grade_label)
+                        FROM school_data.version_fees f WHERE f.version_id = v.version_id AND f.semester_thb > 0
+                          AND NOT EXISTS (SELECT 1 FROM school_data.version_fees a
+                                          WHERE a.version_id = v.version_id AND a.annual_thb > 0)) AS per_term_fees,
                        o.data_snapshot->>'fetched_at' AS opec_fetched_at, o.created_at AS opec_imported_at
                 FROM school_data.schools s
                 LEFT JOIN school_data.school_versions v ON v.version_id = s.current_published_version_id
@@ -170,6 +175,7 @@ def fetch_school_sources(opec_code: str, dsn: str | None = None) -> dict[str, An
             "collected_at": _iso(row["collected_at"]),
             "approved_at": _iso(row["approved_at"]),
             "fee_academic_year": row["fee_academic_year"],
+            "per_term_fees": [{"grade": f["grade"], "per_term": _num(f["per_term"])} for f in row["per_term_fees"] or []],
         }
         if isinstance(row["signature_programs"], list):
             signature_programs = [

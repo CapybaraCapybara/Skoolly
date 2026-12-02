@@ -107,6 +107,12 @@ export function draftWarnings(v: PendingVersionRecord): { checks: string[]; note
   const fromImage = (v.fees ?? []).filter((f) => /not in the page text: read from an image/.test(f.notes ?? "")).length;
   if (fromImage) checks.push(`ค่าเทอม ${fromImage} แถวอ่านจากรูปหรือไฟล์แนบ ระบบตรวจกับข้อความหน้าเว็บไม่ได้: เทียบกับต้นฉบับก่อน`);
 
+  // supabase_sync.rows_outside_licence: kept, but outside the grades on the OPEC licence of a group campus
+  const outside = v.data_snapshot?.tuition_rows_licence_check;
+  if (Array.isArray(outside) && outside.length) {
+    checks.push(`${outside.join(", ")}: อยู่นอกระดับชั้นในใบอนุญาต สช. อาจเป็นของวิทยาเขตอื่น หรือใบอนุญาตยังไม่อัปเดต ตรวจกับเว็บโรงเรียน`);
+  }
+
   const cut = v.data_snapshot?.tuition_rows_above_licence;
   if (Array.isArray(cut) && cut.length) notes.push(`ตัดชั้นที่ใบอนุญาตไม่ได้เปิดสอน ${cut.length} แถว (น่าจะเป็นของวิทยาเขตอื่น)`);
   const feeNotes = (v.fees ?? []).map((f) => `${f.grade_label} ${f.notes ?? ""}`);
