@@ -747,6 +747,40 @@ def prefer_regular_annual(rows, scraped_text: str) -> list:
     return changed
 
 
+UNCHECKED_FEE_NOTE = "(not in the page text: read from an image or attachment, not checked)"
+
+
+def check_fee_amounts(rows, scraped_text: str, has_attachments: bool) -> tuple[list, list]:
+    """Every tuition amount must be written in the page or PDF text ("289,000", "289.000", "289 000", "289K"),
+    or be a per-term price times 2-4 (drop_assumed_annuals already blanked a count the page never states).
+    An amount that isn't there was made up, unless an image or scanned PDF was sent to the model: that text
+    isn't here, so the row is kept and marked UNCHECKED_FEE_NOTE for the reviewer.
+    shortcut: images and scanned PDFs are not read into text, add OCR to check them (reference/roadmap.md).
+    Returns (labels blanked as made up, labels marked unchecked); a row left with no amount is removed."""
+    digits = re.sub(r"(?<=\d)[,.  ](?=\d{3}(?!\d))", "", scraped_text)
+    thousands = {round(float(k) * 1000) for k in re.findall(r"(?<![\d.])(\d{1,4}(?:\.\d{1,3})?)\s?[kK]\b", scraped_text)}
+    in_text = lambda v: int(v) in thousands or re.search(rf"(?<!\d){int(v)}(?!\d)", digits)
+    blanked, unchecked = [], []
+    for g in list(rows or []):
+        annual, per = g.get("annual_thb"), g.get("semester_thb")
+        per_ok = not per or in_text(per)
+        annual_ok = not annual or in_text(annual) or (per and per_ok and any(abs(annual - per * n) < 1 for n in (2, 3, 4)))
+        if per_ok and annual_ok:
+            continue
+        if has_attachments:
+            g["notes"] = f"{g.get('notes') or ''} {UNCHECKED_FEE_NOTE}".strip()
+            unchecked.append(g.get("grade_level"))
+            continue
+        if not per_ok:
+            g["semester_thb"] = None
+        if not annual_ok:
+            g["annual_thb"] = None
+        blanked.append(g.get("grade_level"))
+        if not g.get("annual_thb") and not g.get("semester_thb"):
+            rows.remove(g)
+    return blanked, unchecked
+
+
 def later_fee_year(fee_year, scraped_text: str) -> Optional[int]:
     """A later academic year the page names fees for than the year the draft's fees are for (NIS: the table
     shows 2025/2026, a button says "2026/2027 Tuition Fees"), or None."""
@@ -1701,6 +1735,18 @@ def scrape_endpoint(req: ScrapeRequest):
                     extraction["terms_per_year"] = None
                     add_log("assumed_annual_dropped", f"blanked {len(blanked)} annual fees: the page never says how many terms",
                             reasoning=", ".join(map(str, blanked))[:300], status="warning")
+                made_up, unchecked = check_fee_amounts(extraction.get("tuition_by_grade"), combined_text, bool(attachments))
+                if made_up:
+                    add_log("unverified_fee_dropped", f"removed {len(made_up)} tuition amounts not written in the page or PDF text",
+                            reasoning=", ".join(map(str, made_up))[:300], status="warning")
+                if unchecked:
+                    add_log("fee_from_attachment", f"{len(unchecked)} tuition rows read from an image/attachment, not checked",
+                            reasoning=", ".join(map(str, unchecked))[:300], status="warning")
+                # the year is shown beside the fees: kept only when the page text has it (a year read off a fee
+                # image isn't in this text and is dropped too, rather than shown unchecked)
+                year = re.search(r"(?:20|25)\d\d", str(extraction.get("fee_academic_year") or ""))
+                if not year or year.group() not in combined_text:
+                    extraction["fee_academic_year"] = None
                 later = later_fee_year(extraction.get("fee_academic_year"), combined_text)
                 if later:
                     note = (f"(หน้าเว็บมีค่าเทอมปี {later} ที่ใหม่กว่าปี {extraction.get('fee_academic_year')} ที่ดึงมา "

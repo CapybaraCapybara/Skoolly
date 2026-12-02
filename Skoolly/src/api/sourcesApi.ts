@@ -65,7 +65,13 @@ export interface SchoolSources {
     url: string | null;
   };
   /** Present only when the published fees / safety were collected from the school's website and approved */
-  website: { page_url: string | null; collected_at: string | null; approved_at: string | null } | null;
+  website: {
+    page_url: string | null;
+    collected_at: string | null;
+    approved_at: string | null;
+    /** e.g. "2026/27", when the school's page names the year of its fees */
+    fee_academic_year?: string | null;
+  } | null;
   safety: SchoolSafetyDetail | null;
   /** From the published website version. null = not collected yet; [] = the site mentions none */
   signature_programs: SignatureProgram[] | null;

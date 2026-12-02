@@ -20,6 +20,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { getPublishedFees } from "@/api/feesApi";
+import { feeYearText } from "@/lib/format";
 import { getSchools } from "@/api/schoolsApi";
 import { curriculumLabel } from "@/lib/labels";
 import {
@@ -629,6 +630,15 @@ export function CostCalculatorPage({
                     </h3>
                     <span className="text-[11px] text-warm-charcoal/60">
                       กดเลือกช่วงชั้นหรือชั้นปีบนไทม์ไลน์
+                      {currentSchool && (() => {
+                        const y = feeYearText(currentSchool.fee_academic_year, currentSchool.collected_at);
+                        return (
+                          <span className={y.old ? "text-amber-700" : undefined}>
+                            {` · ค่าเทอม${y.text}`}
+                            {y.old && " · ปีนี้ผ่านไปแล้ว อาจไม่ใช่ราคาปัจจุบัน"}
+                          </span>
+                        );
+                      })()}
                     </span>
                   </div>
                 </div>

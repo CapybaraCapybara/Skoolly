@@ -49,6 +49,10 @@ export interface ScrapedSchoolData {
   hidden_costs: ScrapedHiddenCost[];
   tuition_min_thb?: number | null;
   tuition_max_thb?: number | null;
+  /** The academic year the school's page gives for these fees, e.g. "2026/27"; null when it doesn't say */
+  fee_academic_year?: string | null;
+  /** When the scraper read the school's fee page */
+  collected_at?: string | null;
 }
 
 export interface CalculatorState {

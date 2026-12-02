@@ -49,6 +49,7 @@ def fetch_published_fees(dsn: str | None = None) -> list[dict[str, Any]]:
             cur.execute("""
                 SELECT s.school_id::text AS school_id, s.opec_school_code, s.name_en, s.name_th,
                        s.official_website_url, s.curriculums, v.scraped_page_url,
+                       COALESCE((v.data_snapshot->'web_origin'->>'collected_at')::timestamptz, v.submitted_at) AS collected_at,
                        f.grade_label, f.level_code, f.annual_thb, f.semester_thb,
                        f.academic_year, f.notes,
                        -- where the row sits on the school's own page, which lists grades youngest first
@@ -75,15 +76,16 @@ def fetch_published_fees(dsn: str | None = None) -> list[dict[str, Any]]:
                     "tuition_found": True,
                     "tuition_by_grade": [],
                     "hidden_costs": [],
+                    "fee_academic_year": row["academic_year"],   # one year for the whole table (save_scraped_draft_version)
+                    "collected_at": _iso(row["collected_at"]),
                 })
-                notes = [n for n in (row["academic_year"] and f"Academic Year {row['academic_year']}", row["notes"]) if n]
                 school["tuition_by_grade"].append({
                     "grade_level": row["grade_label"],
                     "display_name": row["grade_label"],
                     "level_code": row["level_code"],
                     "annual_thb": _num(row["annual_thb"]),
                     "semester_thb": _num(row["semester_thb"]),
-                    "notes": " · ".join(notes),
+                    "notes": row["notes"] or "",
                     "page_pos": row["page_pos"],
                 })
 
@@ -140,6 +142,7 @@ def fetch_school_sources(opec_code: str, dsn: str | None = None) -> dict[str, An
                        v.data_snapshot->'signature_programs' AS signature_programs,
                        v.data_snapshot->'facilities' AS facilities,
                        v.data_snapshot->'parent_info' AS parent_info,
+                       (SELECT max(f.academic_year) FROM school_data.version_fees f WHERE f.version_id = v.version_id) AS fee_academic_year,
                        o.data_snapshot->>'fetched_at' AS opec_fetched_at, o.created_at AS opec_imported_at
                 FROM school_data.schools s
                 LEFT JOIN school_data.school_versions v ON v.version_id = s.current_published_version_id
@@ -166,6 +169,7 @@ def fetch_school_sources(opec_code: str, dsn: str | None = None) -> dict[str, An
             "page_url": row["scraped_page_url"],
             "collected_at": _iso(row["collected_at"]),
             "approved_at": _iso(row["approved_at"]),
+            "fee_academic_year": row["fee_academic_year"],
         }
         if isinstance(row["signature_programs"], list):
             signature_programs = [

@@ -1985,6 +1985,19 @@ def rows_above_licence(rows: list[dict], levels: list[str] | None, curriculums: 
     return [r for r in rows if (span := grade_span(str(r.get("grade_level") or ""), curriculums or [])) and span[0] > top]
 
 
+def academic_year_label(raw: Any) -> str | None:
+    """The fees' academic year in one form, "2026/27", however the site wrote it ("2026-2027", "2026/27",
+    "ปีการศึกษา 2569/2570"). A single year stays as written ("2027", "2569"); a span that isn't one year
+    ("2024-2026") says nothing clear, so None."""
+    m = re.search(r"(?<!\d)((?:20|25)\d\d)(?:\s*[/-]\s*(\d{4}|\d\d))?(?!\d)", str(raw or ""))
+    if not m:
+        return None
+    start, end = m.group(1), m.group(2)
+    if not end:
+        return start
+    return f"{start}/{end[-2:]}" if int(end[-2:]) == (int(start) + 1) % 100 else None
+
+
 def save_scraped_draft_version(school_id: str, result_data: dict[str, Any], dsn: str | None = None) -> dict[str, Any]:
     """
     Saves new scraped data as a draft version in school_data.school_versions
@@ -2072,6 +2085,7 @@ def save_scraped_draft_version(school_id: str, result_data: dict[str, Any], dsn:
             version_id = cur.fetchone()["version_id"]
 
             tuition_list = result_data.get("tuition_by_grade") or []
+            fee_year = academic_year_label(result_data.get("fee_academic_year"))  # one year for the whole table
             for t in tuition_list:
                 grade_label = clean(t.get("grade_level"))
                 if not grade_label:
@@ -2083,9 +2097,9 @@ def save_scraped_draft_version(school_id: str, result_data: dict[str, Any], dsn:
                 if annual is not None or semester is not None or notes:
                     cur.execute("""
                         INSERT INTO school_data.version_fees
-                            (version_id, grade_label, level_code, annual_thb, semester_thb, currency, notes)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s)
-                    """, (version_id, grade_label, clean(t.get("level_code")), annual, semester, currency, notes))
+                            (version_id, grade_label, level_code, annual_thb, semester_thb, currency, notes, academic_year)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    """, (version_id, grade_label, clean(t.get("level_code")), annual, semester, currency, notes, fee_year))
 
             hidden_costs = result_data.get("hidden_costs") or []
             freq_map = {

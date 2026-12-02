@@ -103,6 +103,10 @@ export function draftWarnings(v: PendingVersionRecord): { checks: string[]; note
     checks.push(`ค่าเทอมเปลี่ยนเกิน 30%: ${j.grade_label} ${baht(before.get(j.grade_label) ?? 0)} → ${baht(j.annual_thb ?? 0)}${jumps.length > 1 ? ` และอีก ${jumps.length - 1} ชั้น` : ""}`);
   }
 
+  // scraper_service.UNCHECKED_FEE_NOTE: the amount isn't in the page text, it was read off an image or attachment
+  const fromImage = (v.fees ?? []).filter((f) => /not in the page text: read from an image/.test(f.notes ?? "")).length;
+  if (fromImage) checks.push(`ค่าเทอม ${fromImage} แถวอ่านจากรูปหรือไฟล์แนบ ระบบตรวจกับข้อความหน้าเว็บไม่ได้: เทียบกับต้นฉบับก่อน`);
+
   const cut = v.data_snapshot?.tuition_rows_above_licence;
   if (Array.isArray(cut) && cut.length) notes.push(`ตัดชั้นที่ใบอนุญาตไม่ได้เปิดสอน ${cut.length} แถว (น่าจะเป็นของวิทยาเขตอื่น)`);
   const feeNotes = (v.fees ?? []).map((f) => `${f.grade_label} ${f.notes ?? ""}`);

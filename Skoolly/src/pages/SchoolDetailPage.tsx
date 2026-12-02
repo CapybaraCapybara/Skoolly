@@ -9,7 +9,7 @@ import {
   type SchoolSources,
 } from "@/api/sourcesApi";
 import { SchoolMonogram } from "@/components/schools/SchoolMonogram";
-import { baht, formatBackendTime } from "@/lib/format";
+import { baht, feeYearText, formatBackendTime } from "@/lib/format";
 import {
   badgeLabel,
   curriculumLabel,
@@ -155,6 +155,7 @@ export function SchoolDetailPage({ school, onBack, onForum, onOpenCalculator }: 
   const websiteHost = hostOf(website?.page_url);
   const websiteDate = formatThaiDate(website?.collected_at);
   const websiteApproved = formatThaiDate(website?.approved_at);
+  const feeYear = feeYearText(website?.fee_academic_year, website?.collected_at);
   const safety = sources?.safety ?? null;
   const programs = sources?.signature_programs ?? null;
   const programCategories = [...new Set((programs ?? []).map((p) => programCategoryLabel(p.category)))];
@@ -609,7 +610,15 @@ export function SchoolDetailPage({ school, onBack, onForum, onOpenCalculator }: 
         {tab === "Fees" && (
           <div className="max-w-2xl mx-auto">
             <div className="bg-white rounded-2xl border border-slate-100 p-6 shadow-xs">
-              <h2 className="font-semibold text-navy-900 text-lg mb-5">ค่าเทอม</h2>
+              <h2 className="font-semibold text-navy-900 text-lg mb-5">
+                ค่าเทอม
+                {website && detail.fees?.length ? (
+                  <span className={`ml-2 text-sm font-normal ${feeYear.old ? "text-amber-700" : "text-slate-500"}`}>
+                    {feeYear.text}
+                    {feeYear.old && " · ปีการศึกษานี้ผ่านไปแล้ว อาจไม่ใช่ราคาปัจจุบัน"}
+                  </span>
+                ) : null}
+              </h2>
 
               {detail.fees && detail.fees.length > 0 ? (
                 <div className="space-y-2 mb-6">
