@@ -1486,6 +1486,13 @@ def fetch_pending_versions(opec_curriculums: dict[str, Any] | None = None,
                 v["scraped_curriculums"] = [CURRICULUM_LABELS.get(c, c) for c in after]
                 v["added_curriculums"] = [CURRICULUM_LABELS.get(c, c) for c in after if c not in now]
                 v["removed_curriculums"] = [CURRICULUM_LABELS.get(c, c) for c in now if c not in after]
+                # OPEC and this draft's website name no curriculum in common: approving keeps OPEC's until an admin
+                # picks one in the draft (same test as the curriculum review list, on the draft instead of the live version)
+                opec_codes = opec_curriculum_codes(opec_curriculums.get(code)) if opec_curriculums and code in opec_curriculums else []
+                web_codes = website_curriculum_codes(snapshot) or []
+                v["curriculum_conflict"] = ({"opec": opec_codes, "website": web_codes,
+                                             "labels": {c: CURRICULUM_LABELS.get(c, c) for c in opec_codes + web_codes}}
+                                            if not v["curriculums_locked"] and curriculums_conflict(opec_codes, web_codes) else None)
                 site = snapshot.get("curriculums") or snapshot.get("curriculum") or []
                 v["curriculums_from_site"] = [x for x in (site if isinstance(site, list) else [site])
                                               if str(x).strip().lower() not in ("unclear", "none", "unknown")]

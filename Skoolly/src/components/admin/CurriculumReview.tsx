@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, ExternalLink, Loader2, RefreshCw, RotateCcw } from "lucide-react";
+import { CheckCircle2, ExternalLink, Loader2, RotateCcw } from "lucide-react";
 import type { CurriculumReviewItem, CurriculumReviewResponse } from "@/types/admin";
 import { clearSchoolCurriculums, confirmSchoolCurriculums, getCurriculumReview } from "@/api/adminApi";
 import { cn } from "@/lib/utils";
@@ -10,9 +10,13 @@ interface CurriculumReviewProps {
   onShowToast: (msg: string) => void;
   /** Number of schools still waiting for a decision, for the menu badge */
   onCountChange: (count: number) => void;
+  /** Schools with a pending draft that conflicts too: picked in that draft's review window, so not listed here */
+  settledInDrafts?: string[];
 }
 
-export function CurriculumReview({ onShowToast, onCountChange }: CurriculumReviewProps) {
+/** Approved schools whose OPEC and website curriculums disagree, shown above the draft list, and the schools
+ * an admin already picked for (folded). Renders nothing while there is nothing to show. */
+export function CurriculumReview({ onShowToast, onCountChange, settledInDrafts = [] }: CurriculumReviewProps) {
   const [data, setData] = useState<CurriculumReviewResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyCode, setBusyCode] = useState<string | null>(null);
@@ -24,15 +28,19 @@ export function CurriculumReview({ onShowToast, onCountChange }: CurriculumRevie
       const res = await getCurriculumReview();
       setData(res);
       setError(null);
-      onCountChange(res.conflicts.length);
     } catch (err: any) {
       setError(err.message || "โหลดรายการไม่สำเร็จ");
     }
-  }, [onCountChange]);
+  }, []);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  const conflicts = (data?.conflicts ?? []).filter((c) => !settledInDrafts.includes(c.school_code));
+  useEffect(() => {
+    if (data) onCountChange(conflicts.length);
+  }, [data, conflicts.length, onCountChange]);
 
   const confirm = async (item: CurriculumReviewItem, codes: string[]) => {
     setBusyCode(item.school_code);
@@ -94,40 +102,19 @@ export function CurriculumReview({ onShowToast, onCountChange }: CurriculumRevie
       </a>
     );
 
-  return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between gap-4">
-        <p className="text-sm text-warm-charcoal/70">
-          OPEC กับเว็บโรงเรียนบอกหลักสูตรไม่ตรงกัน เลือกว่าจะใช้แบบไหน
-          {data && data.conflicts.length > 0 && (
-            <span className="font-semibold text-warm-charcoal"> · {data.conflicts.length} รายการ</span>
-          )}
-        </p>
-        <button type="button" onClick={load} className={review.toolbarBtn}>
-          <RefreshCw className="w-3.5 h-3.5" />
-          <span>รีเฟรช</span>
-        </button>
-      </div>
+  if (error) return <p className="text-xs text-rose-700">โหลดรายการหลักสูตรไม่สำเร็จ: {error}</p>;
+  if (!data || (conflicts.length === 0 && data.confirmed.length === 0)) return null;
 
-      {error ? (
-        <div className={cn(review.empty, "text-sm text-rose-700")}>{error}</div>
-      ) : !data ? (
-        <div className="bg-warm-cream border border-warm-accent rounded-[2rem] p-16 text-center shadow-xs">
-          <Loader2 className="w-8 h-8 text-amber-600 animate-spin mx-auto mb-3" />
-          <p className="text-xs text-[#78716c]">กำลังโหลด…</p>
-        </div>
-      ) : (
-        <>
-          {data.conflicts.length === 0 ? (
-            <div className={review.empty}>
-              <div className={review.emptyIcon}>
-                <CheckCircle2 className="w-8 h-8" />
-              </div>
-              <h3 className="text-sm font-bold text-warm-charcoal">ไม่มีโรงเรียนที่หลักสูตรขัดกัน</h3>
-            </div>
-          ) : (
+  return (
+    <div className="space-y-4">
+      {conflicts.length > 0 && (
+        <section className="space-y-3">
+          <h3 className="text-sm font-bold text-warm-charcoal">
+            หลักสูตรที่ยังต้องเลือก ({conflicts.length})
+            <span className="ml-2 text-xs font-normal text-[#78716c]">OPEC กับเว็บโรงเรียนที่อนุมัติไปแล้วบอกหลักสูตรไม่ตรงกัน</span>
+          </h3>
             <div className="grid grid-cols-1 gap-4">
-              {data.conflicts.map((item) => {
+              {conflicts.map((item) => {
                 const busy = busyCode === item.school_code;
                 const editing = editingCode === item.school_code;
                 return (
@@ -224,12 +211,15 @@ export function CurriculumReview({ onShowToast, onCountChange }: CurriculumRevie
                 );
               })}
             </div>
-          )}
+        </section>
+      )}
 
           {data.confirmed.length > 0 && (
-            <section className="space-y-4">
-              <h3 className="text-sm font-bold text-warm-charcoal">ยืนยันแล้ว ({data.confirmed.length})</h3>
-              <div className="grid grid-cols-1 gap-4">
+            <details>
+              <summary className="cursor-pointer text-xs font-semibold text-[#78716c] hover:text-warm-charcoal">
+                หลักสูตรที่แอดมินเลือกไว้แล้ว ({data.confirmed.length})
+              </summary>
+              <div className="mt-3 grid grid-cols-1 gap-4">
                 {data.confirmed.map((item) => (
                   <div key={item.school_code} className={cn(review.card, review.row)}>
                     {header(
@@ -264,10 +254,8 @@ export function CurriculumReview({ onShowToast, onCountChange }: CurriculumRevie
                   </div>
                 ))}
               </div>
-            </section>
+            </details>
           )}
-        </>
-      )}
     </div>
   );
 }

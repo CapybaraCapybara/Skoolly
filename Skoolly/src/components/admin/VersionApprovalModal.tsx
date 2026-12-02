@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { AlertTriangle, BookOpen, ChevronDown, CircleDollarSign, ExternalLink, Loader2, ShieldCheck, X } from "lucide-react";
 import type { PendingVersionRecord } from "@/types/admin";
-import type { ApprovalPart } from "@/api/adminApi";
+import { confirmSchoolCurriculums, type ApprovalPart } from "@/api/adminApi";
 import { programCategoryLabel } from "@/lib/highlights";
 import { PARENT_INFO_GROUPS, parentInfoRows, type ParentInfoGroup } from "@/lib/labels";
 import { baht, formatBackendTime } from "@/lib/format";
@@ -12,6 +12,7 @@ import {
   extraRows,
   facilityDiff,
   frequencyLabel,
+  PART_LABELS,
   SAFETY_KEYS,
   yesNo,
   type ChangeKind,
@@ -24,16 +25,16 @@ interface VersionApprovalModalProps {
   onApprove: (versionId: string, keepLive?: ApprovalPart[]) => Promise<void>;
   /** Opens the page's reject dialog for this draft */
   onReject: () => void;
-  onApproveAll?: () => Promise<void>;
-  totalPendingCount?: number;
+  /** After a curriculum is picked for the school, so the page can reload its drafts */
+  onCurriculumSaved?: (message: string) => void;
   isActionLoading?: boolean;
 }
 
 // The parts an admin approves separately; a part left out keeps what the site shows now
-const PARTS: { part: ApprovalPart; title: string; icon: ReactNode }[] = [
-  { part: "fees", title: "ค่าเทอมและค่าใช้จ่าย", icon: <CircleDollarSign className="size-4" /> },
-  { part: "safety", title: "ความปลอดภัย", icon: <ShieldCheck className="size-4" /> },
-  { part: "info", title: "หลักสูตรและสิ่งอำนวยความสะดวก", icon: <BookOpen className="size-4" /> },
+const PARTS: { part: ApprovalPart; icon: ReactNode }[] = [
+  { part: "fees", icon: <CircleDollarSign className="size-4" /> },
+  { part: "safety", icon: <ShieldCheck className="size-4" /> },
+  { part: "info", icon: <BookOpen className="size-4" /> },
 ];
 
 const KIND_TEXT: Record<ChangeKind, string> = {
@@ -75,11 +76,14 @@ export function VersionApprovalModal({
   onClose,
   onApprove,
   onReject,
-  onApproveAll,
-  totalPendingCount = 0,
+  onCurriculumSaved,
   isActionLoading = false,
 }: VersionApprovalModalProps) {
   const [turnedDown, setTurnedDown] = useState<ApprovalPart[]>([]);
+  // the curriculum picked here when OPEC and the website disagree; saved for the school straight away
+  const [pickedCurriculum, setPickedCurriculum] = useState<string | null>(null);
+  const [curriculumError, setCurriculumError] = useState<string | null>(null);
+  const [savingCurriculum, setSavingCurriculum] = useState(false);
   // parts with nothing to change start closed; an admin opens them on request
   const [opened, setOpened] = useState<Partial<Record<ApprovalPart, boolean>>>({});
   const [showSame, setShowSame] = useState({ fees: false, extra: false });
@@ -118,16 +122,31 @@ export function VersionApprovalModal({
     .filter((g) => g.rows.length > 0);
   const programs = version.scraped_signature_programs ?? [];
   const about = version.scraped_general_info?.about;
+  const conflict = version.curriculum_conflict ?? null;
+  const curriculumNames = (codes: string[]) => codes.map((c) => conflict?.labels[c] ?? c).join(", ");
+  const pickCurriculum = async (codes: string[]) => {
+    if (!version.opec_school_code) return;
+    setSavingCurriculum(true);
+    setCurriculumError(null);
+    try {
+      await confirmSchoolCurriculums(version.opec_school_code, codes, version.current_published_version_id);
+      setPickedCurriculum(curriculumNames(codes));
+      onCurriculumSaved?.(`บันทึกหลักสูตรของ ${version.name_th} เป็น ${curriculumNames(codes)} แล้ว`);
+    } catch (err: any) {
+      setCurriculumError(err.message || "บันทึกหลักสูตรไม่สำเร็จ");
+    } finally {
+      setSavingCurriculum(false);
+    }
+  };
 
   const taken = (p: ApprovalPart) => !turnedDown.includes(p);
   const toggle = (p: ApprovalPart) =>
     setTurnedDown((prev) => (prev.includes(p) ? prev.filter((x) => x !== p) : [...prev, p]));
-  const isOpen = (p: ApprovalPart) => opened[p] ?? change(p).kind !== "none";
+  const isOpen = (p: ApprovalPart) => opened[p] ?? (change(p).kind !== "none" || (p === "info" && !!version.curriculum_conflict));
   const takenCount = PARTS.length - turnedDown.length;
 
   const submitted = formatBackendTime(version.submitted_at, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
   const liveSince = formatBackendTime(version.previous_submitted_at ?? version.current_pub_data_updated_at);
-  const confidence = version.confidence_score != null ? Math.round(version.confidence_score * 100) : null;
 
   // with live fees to compare against, unchanged rows fold away
   const sameFees = prevFees.length ? feeRows.filter((r) => r.change === "same").length : 0;
@@ -305,6 +324,41 @@ export function VersionApprovalModal({
           {version.curriculums_locked && (
             <p className="mt-1.5 text-xs text-[#a8a29e]">แอดมินยืนยันหลักสูตรของโรงเรียนนี้ไว้แล้ว อนุมัติร่างนี้หลักสูตรก็ไม่เปลี่ยน</p>
           )}
+          {conflict && (
+            <div className="mt-2 space-y-2 rounded-lg bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
+              {pickedCurriculum ? (
+                <p className="font-semibold">บันทึกแล้ว: หน้าเว็บแสดงหลักสูตร {pickedCurriculum}</p>
+              ) : (
+                <>
+                  <p>
+                    OPEC บอก <strong>{curriculumNames(conflict.opec)}</strong> แต่เว็บโรงเรียนบอก{" "}
+                    <strong>{curriculumNames(conflict.website)}</strong> ถ้าไม่เลือก หน้าเว็บจะใช้ตาม OPEC
+                    เลือกแล้วบันทึกทันที และใช้ต่อไปแม้ดึงข้อมูล OPEC รอบใหม่
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={savingCurriculum}
+                      onClick={() => pickCurriculum(conflict.opec)}
+                      className="rounded-full border border-amber-300 bg-white px-3 py-1 font-semibold hover:bg-amber-100 disabled:opacity-50"
+                    >
+                      ใช้ตาม OPEC
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingCurriculum}
+                      onClick={() => pickCurriculum(conflict.website)}
+                      className="rounded-full border border-amber-300 bg-white px-3 py-1 font-semibold hover:bg-amber-100 disabled:opacity-50"
+                    >
+                      ใช้ตามเว็บโรงเรียน
+                    </button>
+                    {savingCurriculum && <Loader2 className="size-3.5 animate-spin" />}
+                    {curriculumError && <span className="text-rose-700">{curriculumError}</span>}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </Block>
 
         {fac.added.length + fac.removed.length + fac.kept.length > 0 && (
@@ -382,13 +436,8 @@ export function VersionApprovalModal({
           <div className="min-w-0">
             <h2 className="text-lg font-bold text-warm-charcoal">{version.name_th}</h2>
             <p className="text-xs text-[#a8a29e]">
-              ร่างฉบับ {version.version_number} · {submitted ?? "—"}
+              อ่านจากเว็บเมื่อ {submitted ?? "—"}
               {liveSince && <> · เทียบกับข้อมูลที่ขึ้นอยู่ ({liveSince})</>}
-              {confidence !== null && (
-                <span className={confidence < 50 ? "font-semibold text-amber-700" : ""} title={version.confidence_reasoning ?? undefined}>
-                  {" "}· ความมั่นใจ {confidence}%
-                </span>
-              )}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-1">
@@ -417,7 +466,7 @@ export function VersionApprovalModal({
             </p>
           )}
 
-          {PARTS.map(({ part, title, icon }) => {
+          {PARTS.map(({ part, icon }) => {
             const c = change(part);
             const open = isOpen(part);
             return (
@@ -437,7 +486,7 @@ export function VersionApprovalModal({
                   >
                     <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-warm-bg text-warm-bronze">{icon}</span>
                     <span className="min-w-0">
-                      <span className="block text-sm font-bold text-warm-charcoal">{title}</span>
+                      <span className="block text-sm font-bold text-warm-charcoal">{PART_LABELS[part]}</span>
                       <span className={cn("block text-xs", KIND_TEXT[c.kind], c.kind !== "none" && "font-semibold")}>{c.text}</span>
                     </span>
                     <ChevronDown className={cn("ml-auto size-4 shrink-0 text-[#a8a29e] transition-transform", open && "rotate-180")} />
@@ -462,20 +511,6 @@ export function VersionApprovalModal({
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-warm-accent bg-white px-5 py-3 sm:px-6">
           <div className="text-xs text-[#78716c]">
             {takenCount === PARTS.length ? "รับทุกหมวด" : takenCount === 0 ? "ยังไม่ได้เลือกหมวด" : `รับ ${takenCount} จาก ${PARTS.length} หมวด`}
-            {/* approve-all takes every part, so it is offered only while all are taken */}
-            {totalPendingCount > 1 && onApproveAll && turnedDown.length === 0 && (
-              <button
-                type="button"
-                disabled={isActionLoading}
-                onClick={async () => {
-                  await onApproveAll();
-                  onClose();
-                }}
-                className="ml-3 font-semibold text-warm-bronze hover:underline disabled:opacity-50"
-              >
-                อนุมัติร่างที่รออยู่ทั้งหมด ({totalPendingCount})
-              </button>
-            )}
           </div>
           <div className="flex items-center gap-2">
             <button

@@ -42,7 +42,6 @@ import {
   type ApprovalPart,
   rejectVersion,
   scrapeSchoolTuition,
-  getCurriculumReview,
   closeSchool,
   reopenSchool,
   checkOpecPresence,
@@ -60,7 +59,7 @@ import { ConfirmActionModal } from "@/components/admin/ConfirmActionModal";
 import { RejectDraftForm } from "@/components/admin/RejectDraftForm";
 import { VersionApprovalModal } from "@/components/admin/VersionApprovalModal";
 import { ScraperLogsDashboard } from "@/components/admin/ScraperLogsDashboard";
-import { draftChanges, draftWarnings, needsLook } from "@/components/admin/draftChanges";
+import { draftChanges, draftWarnings, needsLook, PART_LABELS } from "@/components/admin/draftChanges";
 import { SchoolChangeHistory } from "@/components/admin/SchoolChangeHistory";
 import { CurriculumReview } from "@/components/admin/CurriculumReview";
 import { review, placeInitials } from "@/components/admin/reviewStyles";
@@ -68,6 +67,9 @@ import { review, placeInitials } from "@/components/admin/reviewStyles";
 interface AdminPageProps {
   onBack: () => void;
 }
+
+// Which drafts the review list shows; "new" hides drafts that would change nothing on the site
+type DraftFilter = "new" | "fees" | "check" | "nothing";
 
 type AdminTab = "dashboard" | "schools" | "review" | "pipeline" | "verify" | "reviews" | "tickets" | "ai-logs" | "audit-log" | "users";
 
@@ -104,17 +106,16 @@ export function AdminPage({
 
   // Version Review & Approvals State
   const [pendingVersions, setPendingVersions] = useState<PendingVersionRecord[]>([]);
-  // Schools whose OPEC and website curriculums disagree; null until the first count arrives
+  // Approved schools whose OPEC and website curriculums disagree and no draft can settle; null until counted
   const [curriculumConflicts, setCurriculumConflicts] = useState<number | null>(null);
-  // The review inbox: fee drafts, curriculum conflicts, and schools OPEC no longer lists
-  const [reviewSection, setReviewSection] = useState<"fees" | "curriculums" | "opec">("fees");
-  const [onlyNeedsLook, setOnlyNeedsLook] = useState(false);
+  // The review inbox: drafts from school websites, and schools OPEC no longer lists
+  const [reviewSection, setReviewSection] = useState<"fees" | "opec">("fees");
+  const [draftFilter, setDraftFilter] = useState<DraftFilter>("new");
   const [isPendingLoading, setIsPendingLoading] = useState(false);
   const [reviewingVersion, setReviewingVersion] = useState<PendingVersionRecord | null>(null);
   const [isVersionActionLoading, setIsVersionActionLoading] = useState(false);
   const [rejectingVersion, setRejectingVersion] = useState<PendingVersionRecord | null>(null);
   const [rejectReason, setRejectReason] = useState("");
-  const [isApproveAllOpen, setIsApproveAllOpen] = useState(false);
 
   // Confirmation Modals
   const [isSyncConfirmOpen, setIsSyncConfirmOpen] = useState(false);
@@ -259,9 +260,6 @@ export function AdminPage({
     isMountedRef.current = true;
     loadSchoolsData();
     loadPendingVersions();
-    getCurriculumReview()
-      .then((r) => isMountedRef.current && setCurriculumConflicts(r.conflicts.length))
-      .catch(() => {}); // only the menu badge; the tab itself shows the error
     pollProgress();
     return () => {
       isMountedRef.current = false;
@@ -281,33 +279,6 @@ export function AdminPage({
       await loadSchoolsData();
     } catch (err: any) {
       showToast(`อนุมัติไม่สำเร็จ: ${err.message || "เกิดข้อผิดพลาด"}`);
-    } finally {
-      setIsVersionActionLoading(false);
-    }
-  };
-
-  // Handle Approve All Versions (asked first in the approve-all dialog)
-  const handleApproveAll = async () => {
-    setIsApproveAllOpen(false);
-    setIsVersionActionLoading(true);
-    let successCount = 0;
-    try {
-      showToast("กำลังดำเนินการอนุมัติทั้งหมด...");
-      // Oldest first: each approval replaces the published version, so a school's newest draft has to go last.
-      // The list comes newest first; approving it in that order published the oldest draft (44 schools on 30 Oct).
-      const submitted = (v: PendingVersionRecord) => Date.parse(v.submitted_at ?? "") || 0;
-      const oldestFirst = [...pendingVersions].sort((a, b) => submitted(a) - submitted(b));
-      for (const version of oldestFirst) {
-        await approveVersion(version.version_id);
-        successCount++;
-      }
-      showToast(`อนุมัติสำเร็จ ${successCount} รายการ`);
-      await loadPendingVersions();
-      await loadSchoolsData();
-    } catch (err: any) {
-      showToast(`อนุมัติสำเร็จ ${successCount} รายการ, เกิดข้อผิดพลาด: ${err.message || "มีบางรายการไม่สำเร็จ"}`);
-      await loadPendingVersions();
-      await loadSchoolsData();
     } finally {
       setIsVersionActionLoading(false);
     }
@@ -612,9 +583,17 @@ export function AdminPage({
   // Open schools OPEC has stopped listing: shown to parents until an admin closes them
   const opecMissing = schools.filter((s) => s.opec_missing_since);
   const reviewTotal = pendingVersions.length + (curriculumConflicts ?? 0) + opecMissing.length;
+  // Each draft with what approving would change and what to check, worked out once per render
+  const drafts = pendingVersions.map((v) => ({ v, ...draftChanges(v), ...draftWarnings(v) }));
+  const draftFilters: { key: DraftFilter; label: string; items: typeof drafts }[] = [
+    { key: "new", label: "มีข้อมูลใหม่", items: drafts.filter((d) => d.anythingNew) },
+    { key: "fees", label: "มีค่าเทอม", items: drafts.filter((d) => (d.v.fees ?? []).length > 0) },
+    { key: "check", label: "ต้องดูก่อน", items: drafts.filter((d) => needsLook(d.v)) },
+    { key: "nothing", label: "ไม่มีข้อมูลใหม่", items: drafts.filter((d) => !d.anythingNew) },
+  ];
+  const shownDrafts = draftFilters.find((f) => f.key === draftFilter)!.items;
   const reviewSections = [
-    { key: "fees" as const, label: "ค่าเทอมจากเว็บ", count: pendingVersions.length },
-    { key: "curriculums" as const, label: "หลักสูตรที่ขัดกัน", count: curriculumConflicts ?? 0 },
+    { key: "fees" as const, label: "ข้อมูลจากเว็บโรงเรียน", count: pendingVersions.length + (curriculumConflicts ?? 0) },
     { key: "opec" as const, label: "หายจากรายชื่อ OPEC", count: opecMissing.length },
   ];
 
@@ -637,7 +616,7 @@ export function AdminPage({
             loadPendingVersions();
             // open the first section that has something waiting
             setReviewSection(
-              pendingVersions.length ? "fees" : curriculumConflicts ? "curriculums" : opecMissing.length ? "opec" : "fees"
+              pendingVersions.length || curriculumConflicts || !opecMissing.length ? "fees" : "opec"
             );
           },
         },
@@ -1054,41 +1033,45 @@ export function AdminPage({
               {activeTab === "review" && reviewSection === "fees" && (
                 <div className="space-y-6">
                   {/* Toolbar */}
-                  <div className="flex items-center justify-between gap-4">
-                    <p className="text-sm text-warm-charcoal/70">
-                      ข้อมูลที่ Scrape มาจากเว็บโรงเรียน รอตรวจก่อนขึ้นหน้าเว็บ
-                      {pendingVersions.length > 0 && <span className="font-semibold text-warm-charcoal"> · {pendingVersions.length} รายการ</span>}
-                    </p>
-
-                    <div className="flex items-center gap-2">
-                      {pendingVersions.length > 0 && (
-                        // drafts with a warning, something the site would lose, or low confidence
-                        <button
-                          type="button"
-                          onClick={() => setOnlyNeedsLook((v) => !v)}
-                          aria-pressed={onlyNeedsLook}
-                          className={cn(review.toolbarBtn, onlyNeedsLook && "border-amber-400 bg-amber-50 text-amber-800")}
-                        >
-                          <AlertTriangle className="w-3.5 h-3.5" />
-                          <span>ต้องดูก่อน ({pendingVersions.filter(needsLook).length})</span>
-                        </button>
-                      )}
-                      {pendingVersions.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setIsApproveAllOpen(true)}
-                          disabled={isVersionActionLoading}
-                          className={review.toolbarBtn}
-                        >
-                          <span>อนุมัติทั้งหมด ({pendingVersions.length})</span>
-                        </button>
-                      )}
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-4">
+                      <p className="text-sm text-warm-charcoal/70">
+                        ร่างที่อ่านจากเว็บโรงเรียน เปิดดูแล้วเลือกหมวดที่จะขึ้นหน้าเว็บ
+                      </p>
                       <button type="button" onClick={loadPendingVersions} disabled={isPendingLoading} className={review.toolbarBtn}>
                         <RefreshCw className={`w-3.5 h-3.5 ${isPendingLoading ? "animate-spin" : ""}`} />
                         <span>รีเฟรช</span>
                       </button>
                     </div>
+                    {pendingVersions.length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {draftFilters.map((f) => (
+                          <button
+                            key={f.key}
+                            type="button"
+                            onClick={() => setDraftFilter(f.key)}
+                            aria-pressed={draftFilter === f.key}
+                            className={cn(
+                              review.toolbarBtn,
+                              draftFilter === f.key && "border-warm-charcoal bg-warm-charcoal text-white hover:bg-warm-charcoal"
+                            )}
+                          >
+                            {f.key === "check" && <AlertTriangle className="w-3.5 h-3.5" />}
+                            <span>
+                              {f.label} ({f.items.length})
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
+
+                  {/* curriculum conflicts left on approved data, where no draft can settle them */}
+                  <CurriculumReview
+                    onShowToast={showToast}
+                    onCountChange={setCurriculumConflicts}
+                    settledInDrafts={drafts.filter((d) => d.v.curriculum_conflict).map((d) => d.v.opec_school_code ?? "")}
+                  />
 
                   {/* List / Empty State */}
                   {isPendingLoading ? (
@@ -1102,7 +1085,7 @@ export function AdminPage({
                         <CheckCircle2 className="w-8 h-8" />
                       </div>
                       <div className="max-w-md mx-auto space-y-1">
-                        <h3 className="text-sm font-bold text-warm-charcoal">ไม่มีรายการรออนุมัติ</h3>
+                        <h3 className="text-sm font-bold text-warm-charcoal">ไม่มีร่างรอตรวจ</h3>
                         <p className="text-xs text-[#78716c] leading-relaxed">กด Scrape ในหน้ารายชื่อโรงเรียนเพื่อดึงค่าเทอมและข้อมูลใหม่จากเว็บโรงเรียน</p>
                       </div>
                       <button
@@ -1114,104 +1097,91 @@ export function AdminPage({
                         <span>ไปที่รายชื่อโรงเรียน</span>
                       </button>
                     </div>
+                  ) : shownDrafts.length === 0 ? (
+                    <div className={review.empty}>
+                      <h3 className="text-sm font-bold text-warm-charcoal">ไม่มีร่างในกลุ่มนี้</h3>
+                    </div>
                   ) : (
                     <div className="grid grid-cols-1 gap-4">
-                      {pendingVersions.filter((v) => !onlyNeedsLook || needsLook(v)).map((v) => {
-                        const confScore = v.confidence_score ? Math.round(v.confidence_score * 100) : null;
-                        const { lines, anythingNew } = draftChanges(v);
-                        const { checks, notes } = draftWarnings(v);
-                        return (
-                          <div key={v.version_id} className={cn(review.card, review.row, !anythingNew && "opacity-80")}>
-                            <div className="min-w-0 space-y-1.5">
-                              <p className={review.meta}>
-                                ร่างฉบับ {v.version_number}
-                                {v.opec_school_code && <> · {v.opec_school_code}</>}
-                                {v.province && <> · {v.province}</>}
-                                {confScore !== null && (
-                                  <span className={confScore < 50 ? "font-semibold text-amber-700" : ""}> · ความมั่นใจ {confScore}%</span>
-                                )}
-                              </p>
-                              <h3 className={review.title}>
-                                {v.name_th}
-                                {!anythingNew && (
-                                  <span className="ml-2 rounded-full bg-stone-100 px-2 py-0.5 align-middle text-[11px] font-semibold text-[#78716c]">
-                                    ไม่มีข้อมูลใหม่
-                                  </span>
-                                )}
-                              </h3>
-                              {/* what approving would change, the same lines as the review window */}
-                              <ul className="space-y-0.5 pt-0.5 text-xs">
-                                {checks.map((c) => (
-                                  <li key={c} className="flex items-start gap-1.5 font-semibold text-amber-700">
-                                    <AlertTriangle className="mt-px size-3.5 shrink-0" />
-                                    <span>{c}</span>
-                                  </li>
-                                ))}
-                                {lines.map((l) => (
-                                  <li key={l.part} className="flex items-start gap-2">
-                                    <span
-                                      className={cn(
-                                        "mt-[5px] size-1.5 shrink-0 rounded-full",
-                                        l.kind === "new" ? "bg-warm-bronze" : l.kind === "loss" ? "bg-rose-500" : "bg-[#d6d3d1]"
-                                      )}
-                                    />
-                                    <span
+                      {shownDrafts.map(({ v, lines, anythingNew, checks, notes }) => (
+                        <div key={v.version_id} className={cn(review.card, review.row, !anythingNew && "opacity-80")}>
+                          <div className="min-w-0 space-y-1.5">
+                            <p className={review.meta}>
+                              {v.opec_school_code}
+                              {v.province && <> · {v.province}</>}
+                            </p>
+                            <h3 className={review.title}>
+                              {v.name_th}
+                              {!anythingNew && (
+                                <span className="ml-2 rounded-full bg-stone-100 px-2 py-0.5 align-middle text-[11px] font-semibold text-[#78716c]">
+                                  ไม่มีข้อมูลใหม่
+                                </span>
+                              )}
+                            </h3>
+                            {/* one line per approval part, as in the review window, with what to check under it */}
+                            <div className="grid gap-x-4 gap-y-1.5 pt-1 text-xs sm:grid-cols-[8.5rem_1fr]">
+                              {lines.map((l) => (
+                                <div key={l.part} className="contents">
+                                  <span className="text-[#a8a29e]">{PART_LABELS[l.part]}</span>
+                                  <div className="space-y-0.5">
+                                    <p
                                       className={
                                         l.kind === "none" ? "text-[#a8a29e]" : l.kind === "loss" ? "font-semibold text-rose-700" : "text-warm-charcoal"
                                       }
                                     >
                                       {l.text}
-                                    </span>
-                                  </li>
-                                ))}
-                                {notes.map((n) => (
-                                  <li key={n} className="flex items-start gap-1.5 text-[#78716c]">
-                                    <Info className="mt-px size-3.5 shrink-0" />
-                                    <span>{n}</span>
-                                  </li>
-                                ))}
-                              </ul>
-                            </div>
-
-                            <div className={review.actions}>
-                              {v.scraped_page_url && (
-                                <a
-                                  href={v.scraped_page_url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className={review.linkIcon}
-                                  title="เปิดดูหน้าเว็บต้นทาง"
-                                >
-                                  <ExternalLink className="w-4 h-4" />
-                                </a>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setRejectReason("");
-                                  setRejectingVersion(v);
-                                }}
-                                disabled={isVersionActionLoading}
-                                className={review.btnRose}
-                              >
-                                ไม่อนุมัติ
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleApproveVersion(v.version_id)}
-                                disabled={isVersionActionLoading || !anythingNew}
-                                className={review.btnOutline}
-                                title={anythingNew ? "อนุมัติทุกหมวดและเผยแพร่ทันที" : "ร่างนี้ไม่มีข้อมูลใหม่"}
-                              >
-                                อนุมัติ
-                              </button>
-                              <button type="button" onClick={() => setReviewingVersion(v)} className={review.btnNavy}>
-                                เปิดดู
-                              </button>
+                                    </p>
+                                    {checks
+                                      .filter((c) => c.part === l.part)
+                                      .map((c) => (
+                                        <p key={c.text} className="flex items-start gap-1.5 font-semibold text-amber-700">
+                                          <AlertTriangle className="mt-px size-3.5 shrink-0" />
+                                          <span>{c.text}</span>
+                                        </p>
+                                      ))}
+                                    {notes
+                                      .filter((n) => n.part === l.part)
+                                      .map((n) => (
+                                        <p key={n.text} className="flex items-start gap-1.5 text-[#78716c]">
+                                          <Info className="mt-px size-3.5 shrink-0" />
+                                          <span>{n.text}</span>
+                                        </p>
+                                      ))}
+                                  </div>
+                                </div>
+                              ))}
                             </div>
                           </div>
-                        );
-                      })}
+
+                          <div className={review.actions}>
+                            {v.scraped_page_url && (
+                              <a
+                                href={v.scraped_page_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className={review.linkIcon}
+                                title="เปิดดูหน้าเว็บต้นทาง"
+                              >
+                                <ExternalLink className="w-4 h-4" />
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRejectReason("");
+                                setRejectingVersion(v);
+                              }}
+                              disabled={isVersionActionLoading}
+                              className={review.btnRose}
+                            >
+                              ไม่อนุมัติ
+                            </button>
+                            <button type="button" onClick={() => setReviewingVersion(v)} className={review.btnNavy}>
+                              เปิดดู
+                            </button>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>
@@ -1233,9 +1203,6 @@ export function AdminPage({
                 </div>
               )}
 
-              {activeTab === "review" && reviewSection === "curriculums" && (
-                <CurriculumReview onShowToast={showToast} onCountChange={setCurriculumConflicts} />
-              )}
 
 
               {activeTab === "ai-logs" && (
@@ -1317,8 +1284,10 @@ export function AdminPage({
           setRejectReason("");
           setRejectingVersion(reviewingVersion);
         }}
-        onApproveAll={async () => setIsApproveAllOpen(true)}
-        totalPendingCount={pendingVersions.length}
+        onCurriculumSaved={(msg) => {
+          showToast(msg);
+          loadPendingVersions();
+        }}
         isActionLoading={isVersionActionLoading}
       />
 
@@ -1364,20 +1333,6 @@ export function AdminPage({
           <RejectDraftForm version={rejectingVersion} reason={rejectReason} onReasonChange={setRejectReason} />
         )}
       </ConfirmActionModal>
-
-      {/* Approve every pending draft */}
-      <ConfirmActionModal
-        isOpen={isApproveAllOpen}
-        onClose={() => setIsApproveAllOpen(false)}
-        onConfirm={handleApproveAll}
-        title={`อนุมัติทั้งหมด ${pendingVersions.length} ร่าง?`}
-        description="ทุกร่างในคิวจะเผยแพร่ขึ้นหน้าเว็บทันที ร่างของโรงเรียนเดียวกันจะอนุมัติจากเก่าไปใหม่"
-        confirmText="อนุมัติทั้งหมด"
-        cancelText="ยกเลิก"
-        variant="primary"
-        iconType="help"
-        isLoading={isVersionActionLoading}
-      />
 
       {/* OPEC Sync Confirmation Modal */}
       <ConfirmActionModal

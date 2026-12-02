@@ -59,6 +59,10 @@ const hostOf = (url?: string | null) => {
   }
 };
 
+// shortcut: the published highlights and policy summaries were written by the AI, not copied from the school's site;
+// turn this back on after the full re-scrape replaces them with copied text (roadmap item 7).
+const SHOW_SAFETY_TEXT = false;
+
 const SAFETY_ITEMS: { key: keyof Omit<SchoolSafetyDetail, "highlights" | "policy_summary" | "policy_url">; label: string }[] = [
   { key: "child_safeguarding_policy", label: "นโยบายคุ้มครองเด็ก" },
   { key: "security_guards", label: "เจ้าหน้าที่รักษาความปลอดภัย" },
@@ -158,6 +162,8 @@ export function SchoolDetailPage({ school, onBack, onForum, onOpenCalculator }: 
   const feeYear = feeYearText(website?.fee_academic_year, website?.collected_at);
   const perTerm = website?.per_term_fees ?? [];
   const safety = sources?.safety ?? null;
+  // Only what the school's site was found to have; "not found" is not shown at all
+  const safetyFound = safety ? SAFETY_ITEMS.filter((i) => safety[i.key] === true) : [];
   const programs = sources?.signature_programs ?? null;
   const programCategories = [...new Set((programs ?? []).map((p) => programCategoryLabel(p.category)))];
   const facilities = sources?.facilities ?? [];
@@ -300,7 +306,6 @@ export function SchoolDetailPage({ school, onBack, onForum, onOpenCalculator }: 
                               {programCategoryLabel(p.category)}
                             </span>
                           </div>
-                          {p.description && <p className="mt-1 text-sm leading-relaxed text-slate-600">{p.description}</p>}
                           {p.evidence && (
                             <p className="mt-1.5 text-xs italic text-slate-400">“{p.evidence}”</p>
                           )}
@@ -381,35 +386,26 @@ export function SchoolDetailPage({ school, onBack, onForum, onOpenCalculator }: 
                 )}
               </div>
 
-              {/* Safety and child protection: published details from version_safety, shown in full */}
+              {/* Safety and child protection: only what the school's site was found to have; hidden when nothing was found */}
+              {(safetyFound.length > 0 || (!safety && detail.safety?.safeguardingPolicy)) && (
               <div className="bg-white rounded-2xl border border-slate-100 p-6 shadow-xs">
                 <h2 className="font-semibold text-navy-900 text-lg mb-3">ความปลอดภัยและการคุ้มครองเด็ก</h2>
 
                 {safety ? (
                   <div className="space-y-5">
                     <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      {SAFETY_ITEMS.map((item) => {
-                        const found = safety[item.key] === true;
-                        return (
-                          <li
-                            key={item.key}
-                            className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-sm ${
-                              found ? "border-warm-accent bg-warm-cream text-warm-charcoal" : "border-slate-100 bg-slate-50 text-slate-400"
-                            }`}
-                          >
-                            {found ? (
-                              <Check className="size-4 shrink-0 text-warm-bronze" />
-                            ) : (
-                              <span className="size-4 shrink-0 text-center leading-4">–</span>
-                            )}
-                            <span className={found ? "font-medium" : ""}>{item.label}</span>
-                            {!found && <span className="ml-auto text-xs">ไม่พบข้อมูล</span>}
-                          </li>
-                        );
-                      })}
+                      {safetyFound.map((item) => (
+                        <li
+                          key={item.key}
+                          className="flex items-center gap-2.5 rounded-xl border border-warm-accent bg-warm-cream px-3.5 py-2.5 text-sm text-warm-charcoal"
+                        >
+                          <Check className="size-4 shrink-0 text-warm-bronze" />
+                          <span className="font-medium">{item.label}</span>
+                        </li>
+                      ))}
                     </ul>
 
-                    {safety.highlights.length > 0 && (
+                    {SHOW_SAFETY_TEXT && safety.highlights.length > 0 && (
                       <div>
                         <h3 className="text-sm font-semibold text-navy-900">จุดเด่น</h3>
                         <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-relaxed text-slate-600">
@@ -420,7 +416,7 @@ export function SchoolDetailPage({ school, onBack, onForum, onOpenCalculator }: 
                       </div>
                     )}
 
-                    {safety.policy_summary && (
+                    {SHOW_SAFETY_TEXT && safety.policy_summary && (
                       <div>
                         <h3 className="text-sm font-semibold text-navy-900">สรุปนโยบาย</h3>
                         <p className="mt-1.5 text-sm leading-relaxed text-slate-600">{safety.policy_summary}</p>
@@ -430,7 +426,6 @@ export function SchoolDetailPage({ school, onBack, onForum, onOpenCalculator }: 
                     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
                       <p className="text-xs text-slate-500">
                         ข้อมูลจากเว็บไซต์โรงเรียน{websiteDate ? ` ณ ${websiteDate}` : ""}
-                        {SAFETY_ITEMS.some((i) => safety[i.key] !== true) && ' · "ไม่พบข้อมูล" คือเว็บไซต์ไม่ได้ระบุไว้'}
                       </p>
                       {safety.policy_url && (
                         <a
@@ -445,16 +440,13 @@ export function SchoolDetailPage({ school, onBack, onForum, onOpenCalculator }: 
                       )}
                     </div>
                   </div>
-                ) : detail.safety?.safeguardingPolicy ? (
+                ) : (
                   <div className="bg-warm-cream border border-warm-accent rounded-xl p-4 text-sm font-medium text-warm-charcoal">
                     โรงเรียนมีนโยบายคุ้มครองเด็ก
                   </div>
-                ) : (
-                  <div className="bg-slate-50 border border-slate-200/60 rounded-xl p-4 text-sm text-slate-600">
-                    ยังไม่มีข้อมูล
-                  </div>
                 )}
               </div>
+              )}
             </div>
 
             {/* Sidebar Facts */}

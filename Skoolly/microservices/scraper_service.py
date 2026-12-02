@@ -98,7 +98,6 @@ EXTRACT_SCHEMA = {
             "type": "object",
             "description": "ข้อมูลทั่วไปของโรงเรียน",
             "properties": {
-                "about": {"type": "string", "description": "สรุปข้อมูลทั่วไป ประวัติ หรือวิสัยทัศน์ของโรงเรียน 2-4 ประโยค"},
                 "founded": {"type": "string", "nullable": True, "description": "ปีที่ก่อตั้ง เช่น '1997' หรือ 'พ.ศ. 2540'"},
                 "student_count": {"type": "string", "nullable": True, "description": "จำนวนนักเรียนโดยประมาณ หรือขนาดโรงเรียน"},
                 "levels_offered": {
@@ -126,10 +125,9 @@ EXTRACT_SCHEMA = {
                         "type": "string",
                         "enum": ["academic", "stem", "arts", "sports", "languages", "leadership_service", "wellbeing_support", "other"],
                     },
-                    "description": {"type": "string", "description": "อธิบายสั้น ๆ 1 ประโยค เป็นภาษาไทย"},
                     "evidence": {"type": "string", "description": "ข้อความที่คัดลอกมาจากหน้าเว็บ/PDF ตรง ๆ ไม่เกิน 150 ตัวอักษร ที่ยืนยันว่ามีโปรแกรมนี้"},
                 },
-                "required": ["name", "category", "description", "evidence"],
+                "required": ["name", "category", "evidence"],
             },
         },
         "tuition_found": {"type": "boolean"},
@@ -224,14 +222,27 @@ EXTRACT_SCHEMA = {
                     "nullable": True,
                     "description": "มีระบบคัดกรองบุคคลภายนอก แลกบัตร หรือ RFID สแกนเข้าออก",
                 },
+                "evidence": {
+                    "type": "object",
+                    "description": "สำหรับทุกข้อข้างบนที่ตอบ true: ประโยคที่บอกว่ามี คัดลอกจากเนื้อหาตรง ๆ ห้ามแปล "
+                                   "ข้อที่ไม่ได้ตอบ true ให้เป็น null ข้อที่ตอบ true แต่หาประโยคในเนื้อหาไม่เจอจะถูกเปลี่ยนเป็น null",
+                    "properties": {k: {"type": "string", "nullable": True} for k in (
+                        "security_guards", "cctv_monitoring", "nurse_medical_clinic", "child_safeguarding_policy",
+                        "air_quality_pm25_protocol", "visitor_access_control")},
+                },
                 "highlights": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "จุดเด่นด้านความปลอดภัยและนโยบาย เช่น '24/7 Gated Security', 'Full-time Registered Nurse', 'Strict Child Safeguarding Code'",
+                    "description": "จุดเด่นด้านความปลอดภัยและนโยบาย วลีละรายการ คัดลอกจากเนื้อหาตรง ๆ ในภาษาที่เว็บใช้ "
+                                   "ห้ามแปล ห้ามเรียบเรียงใหม่ เช่น '24/7 Gated Security', 'Full-time Registered Nurse' "
+                                   "ข้อความที่หาในเนื้อหาไม่เจอจะถูกตัดทิ้ง",
                 },
                 "policy_summary": {
                     "type": "string",
-                    "description": "สรุปสาระสำคัญของนโยบายความปลอดภัยและการคุ้มครองเด็กที่พบจากหน้าเว็บหรือเอกสาร Policy",
+                    "nullable": True,
+                    "description": "ข้อความ 1-2 ประโยค ไม่เกิน 300 ตัวอักษร ที่คัดลอกจากหน้าเว็บหรือเอกสาร Policy ตรง ๆ "
+                                   "ซึ่งบอกสาระของนโยบายความปลอดภัยหรือการคุ้มครองเด็ก ในภาษาที่เว็บใช้ ห้ามแปล ห้ามสรุป "
+                                   "ห้ามเรียบเรียงใหม่ ไม่พบให้เป็น null ข้อความที่หาในเนื้อหาไม่เจอจะถูกตัดทิ้ง",
                 },
                 "policy_url": {
                     "type": "string",
@@ -239,15 +250,17 @@ EXTRACT_SCHEMA = {
                     "description": "URL ของหน้านโยบาย หรือเอกสาร PDF ด้าน Safeguarding / Safety ถ้าตรวจพบ",
                 },
             },
-            "required": ["highlights", "policy_summary"],
+            "required": ["highlights"],
         },
         "parent_info": {
             "type": "object",
             "description": "ข้อมูลอื่นที่ผู้ปกครองใช้เลือกโรงเรียน ที่ระบบยังไม่มีจาก สช./ISAT (ไม่เก็บการรับรองมาตรฐาน "
                            "จำนวนนักเรียน/ครู ระดับชั้น หอพัก ปีก่อตั้ง เพราะมีแล้ว) ใส่เฉพาะที่เนื้อหาบอกไว้ตรง ๆ "
-                           "ไม่มีให้เป็น null หรือรายการว่าง ห้ามเดา",
+                           "ไม่มีให้เป็น null หรือรายการว่าง ห้ามเดา ช่องที่เป็นข้อความ: คัดลอกวลีหรือประโยคจากเนื้อหาตรง ๆ "
+                           "ในภาษาที่เว็บใช้ ไม่เกิน 300 ตัวอักษร ห้ามแปล ห้ามสรุป ห้ามเรียบเรียงใหม่ "
+                           "ข้อความที่หาในเนื้อหาไม่เจอจะถูกตัดทิ้ง",
             "properties": {
-                "class_size": {"type": "string", "nullable": True, "description": "จำนวนนักเรียนต่อห้อง เช่น 'สูงสุด 22 คน'"},
+                "class_size": {"type": "string", "nullable": True, "description": "จำนวนนักเรียนต่อห้อง เช่น 'Maximum class size of 22'"},
                 "teaching_languages": {"type": "array", "items": {"type": "string"}, "description": "ภาษาที่ใช้สอน"},
                 "languages_offered": {"type": "array", "items": {"type": "string"}, "description": "ภาษาที่เปิดให้เรียนเป็นวิชา เช่น ภาษาไทย ภาษาจีน"},
                 "school_hours": {"type": "string", "nullable": True, "description": "เวลาเรียน เช่น '7:50-15:00'"},
@@ -902,6 +915,59 @@ def keep_items_in_text(items, scraped_text: str):
     return kept, dropped
 
 
+# Typographic marks a model swaps for plain ones when it copies text
+_PLAIN_MARKS = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-", " ": " "})
+
+
+def _plain(text: str) -> str:
+    return _squash(str(text or "").translate(_PLAIN_MARKS))
+
+
+def is_quoted(quote, scraped_text: str) -> bool:
+    """A passage the model says it copied (a policy sentence, school hours, admission rules) really is in the page
+    text: every part between "..." cuts, 8+ characters long, appears there word for word. Text from an image or
+    PDF attachment is not in that text, so it fails too: unverifiable is treated as made up.
+    Spaces are ignored: some PDFs lose them ("WellsInternationalSchooliscommitted..."), and Thai spacing varies."""
+    parts = [re.sub(r"\s+", "", p.strip(" .,;:\"'")) for p in re.split(r"\.\.\.|…", _plain(quote))]
+    parts = [p for p in parts if p]
+    haystack = re.sub(r"\s+", "", _plain(scraped_text))
+    return bool(parts) and all(len(p) >= 8 and p in haystack for p in parts)
+
+
+# parent_info fields that are free text: kept only when copied from the page (lists go through keep_items_in_text)
+PARENT_INFO_TEXT = ("class_size", "school_hours", "school_bus", "meals", "learning_support", "admission_requirements",
+                    "academic_results", "student_nationalities", "discounts_scholarships")
+
+
+SAFETY_YES_NO = ("security_guards", "cctv_monitoring", "nurse_medical_clinic", "child_safeguarding_policy",
+                 "air_quality_pm25_protocol", "visitor_access_control")
+
+
+def keep_quoted_text(extraction: dict, scraped_text: str) -> list:
+    """Drops the free text the model did not copy from the page: safety highlights and policy summary, and
+    parent_info's text fields. A safety "yes" whose evidence sentence is not on the page becomes unknown (None).
+    Returns what was dropped, as "field: text", for the log."""
+    dropped = []
+    safety = extraction.get("safety_and_security") or {}
+    highlights = safety.get("highlights") or []
+    safety["highlights"] = [h for h in highlights if is_quoted(h, scraped_text)]
+    dropped += [f"highlights: {h}" for h in highlights if h not in safety["highlights"]]
+    if safety.get("policy_summary") and not is_quoted(safety["policy_summary"], scraped_text):
+        dropped.append(f"policy_summary: {safety['policy_summary']}")
+        safety["policy_summary"] = None
+    evidence = safety.get("evidence") or {}
+    for key in SAFETY_YES_NO:
+        if safety.get(key) is True and not is_quoted(evidence.get(key), scraped_text):
+            dropped.append(f"{key}: yes, but {evidence.get(key) or 'no sentence'!r} is not on the page")
+            safety[key] = None
+    info = extraction.get("parent_info") or {}
+    for key in PARENT_INFO_TEXT:
+        if info.get(key) and not is_quoted(info[key], scraped_text):
+            dropped.append(f"{key}: {info[key]}")
+            info[key] = None
+    return dropped
+
+
 def clean_page_text(html, max_chars=9000):
     soup = BeautifulSoup(html, "html.parser")
     for tag in soup(["script", "style", "nav", "footer", "header", "svg", "noscript"]):
@@ -1244,10 +1310,13 @@ Extract:
    - On-site nurse / medical clinic / first-aid
    - Child safeguarding and protection policy (staff background checks, child welfare code of conduct)
    - Air quality (PM2.5 positive pressure filtration or air purifiers) and emergency drills
-   - Bulleted highlights of key safety features
-   - A concise policy summary and policy URL if detected.
+   - Highlights of key safety features, each a phrase copied verbatim from the content
+   - policy_summary: one or two sentences copied verbatim from the policy text (no summary, no translation,
+     no rewording), or null; and the policy URL if detected.
    - Each yes/no item: true only when the content says the school has it; false only when the content says it
      does not; otherwise null. A general claim like "a safe environment" is not evidence of guards or CCTV.
+     For every item set to true, put in evidence[item] the sentence that says so, copied verbatim from the
+     content; an item whose sentence is not in the content is changed to null.
 7. Signature programs: specialised programmes the school itself presents as distinctive, e.g. a sports
    academy, a robotics/STEM competition team, a music conservatory track, a Mandarin bilingual stream,
    a university partnership, a learning-support centre. Rules:
@@ -1255,15 +1324,20 @@ Extract:
      (a pool is a facility; a "Swim Academy" with squads and coaching is a programme).
    - Do NOT include standard subjects, the curriculum itself (IB, IGCSE, AP), or vague marketing claims
      such as "academic excellence" or "holistic education".
-   - "description" is one sentence written in Thai (keep the programme "name" as the site writes it).
+   - Keep the programme "name" as the site writes it.
    - "evidence" must be text copied verbatim from the content above, so a reviewer can find it.
    - At most 6 programmes, the most specific first. Return an empty list if none are described.
 
 8. Parent decision info (parent_info): class size, teaching languages and languages offered, school hours,
    school bus, meals, after-school activities, learning support (EAL/SEN), admission requirements, academic
    results/university destinations, student nationalities, sibling discounts/scholarships. Only what the content
-   states; leave the rest null or empty. Never guess. Write the free-text fields in Thai, keep list items
-   (activities, languages) exactly as the site writes them.
+   states; leave the rest null or empty. Never guess. Copy the free-text fields verbatim from the content, in
+   the language the site uses: no translation, no summary, no rewording. Keep list items (activities,
+   languages) exactly as the site writes them.
+
+The text in safety_and_security, signature_programs and parent_info is shown to parents as the school's own words
+and is checked against the content above: text that is not there is thrown away. Do not write descriptions or
+summaries of your own.
 
 Give an honest confidence score (0-1) for how complete and clear the data actually is, and briefly explain your reasoning.
 Respond only via the provided JSON schema."""
@@ -1803,6 +1877,10 @@ def scrape_endpoint(req: ScrapeRequest):
                 # ...and the list is what gets read when it has items, so a type named only there would be lost
                 elif not any(summary.lower() in str(c).lower() for c in extraction["curriculums"]):
                     extraction["curriculums"].append(summary)
+                not_copied = keep_quoted_text(extraction, combined_text)
+                if not_copied:
+                    add_log("unquoted_text_dropped", f"dropped {len(not_copied)} texts not copied word for word from the page",
+                            reasoning=" | ".join(not_copied)[:600], status="warning")
                 for prog in dropped_programs:
                     add_log(
                         "signature_program_dropped",

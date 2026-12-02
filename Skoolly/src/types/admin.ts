@@ -199,6 +199,8 @@ export interface PendingVersionRecord {
   removed_curriculums?: string[];
   curriculums_from_site?: string[]; // the website's own words the draft read them from
   curriculums_locked?: boolean; // an admin decided this school's curriculums: approving keeps them
+  /** OPEC and this draft's website share no curriculum (codes, with Thai labels); null when they agree or it is locked */
+  curriculum_conflict?: { opec: string[]; website: string[]; labels: Record<string, string> } | null;
   previous_general_info?: {
     about?: string;
     founded?: string;

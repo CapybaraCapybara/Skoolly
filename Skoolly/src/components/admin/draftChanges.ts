@@ -15,6 +15,13 @@ export const SAFETY_KEYS: (keyof VersionSafetyData)[] = [
 // null = the page didn't say, which is not the same as "no" (version_safety in schema.sql)
 export const yesNo = (v: unknown) => (v === true ? "มี" : v === false ? "ไม่มี" : "ไม่ระบุ");
 
+/** The parts an admin approves separately, as named on the review cards and in the review window */
+export const PART_LABELS: Record<ApprovalPart, string> = {
+  fees: "ค่าเทอมและค่าใช้จ่าย",
+  safety: "ความปลอดภัย",
+  info: "ข้อมูลทั่วไป",
+};
+
 /** "new" = adds or changes what the site shows; "loss" = the site would lose data; "none" = nothing changes */
 export type ChangeKind = "new" | "loss" | "none";
 export interface DraftChange {
@@ -82,16 +89,23 @@ function line(part: ApprovalPart, pieces: Piece[], nothing: string): DraftChange
   return { part, kind, text: shown.length ? shown.map(([, t]) => t).join(" · ") : nothing };
 }
 
+export interface Warning {
+  part: ApprovalPart;
+  text: string;
+}
+
 /**
- * What the admin should check before approving, from what the scraper already recorded.
+ * What the admin should check before approving, from what the scraper already recorded, by the part it is about.
  * checks: may be wrong (fees from an older year, a big price jump). notes: changed on purpose, worth a glance.
  */
-export function draftWarnings(v: PendingVersionRecord): { checks: string[]; notes: string[] } {
-  const checks: string[] = [];
-  const notes: string[] = [];
+export function draftWarnings(v: PendingVersionRecord): { checks: Warning[]; notes: Warning[] } {
+  const checks: Warning[] = [];
+  const notes: Warning[] = [];
+  const check = (part: ApprovalPart, text: string) => checks.push({ part, text });
+  const note = (part: ApprovalPart, text: string) => notes.push({ part, text });
   // the scraper's note when the page names fees for a later year than the draft holds (NIS)
   const newer = v.confidence_reasoning?.match(/ค่าเทอมปี (\d{4}) ที่ใหม่กว่าปี (\S+)/);
-  if (newer) checks.push(`ค่าเทอมอาจเป็นปีเก่า: ร่างนี้ปี ${newer[2]} แต่เว็บมีปี ${newer[1]}`);
+  if (newer) check("fees", `ค่าเทอมอาจเป็นปีเก่า: ร่างนี้ปี ${newer[2]} แต่เว็บมีปี ${newer[1]}`);
 
   const before = new Map((v.previous_fees ?? []).map((f) => [f.grade_label, f.annual_thb]));
   const jumps = (v.fees ?? []).filter((f) => {
@@ -100,36 +114,43 @@ export function draftWarnings(v: PendingVersionRecord): { checks: string[]; note
   });
   if (jumps.length) {
     const j = jumps[0];
-    checks.push(`ค่าเทอมเปลี่ยนเกิน 30%: ${j.grade_label} ${baht(before.get(j.grade_label) ?? 0)} → ${baht(j.annual_thb ?? 0)}${jumps.length > 1 ? ` และอีก ${jumps.length - 1} ชั้น` : ""}`);
+    check("fees", `ค่าเทอมเปลี่ยนเกิน 30%: ${j.grade_label} ${baht(before.get(j.grade_label) ?? 0)} → ${baht(j.annual_thb ?? 0)}${jumps.length > 1 ? ` และอีก ${jumps.length - 1} ชั้น` : ""}`);
   }
 
   // scraper_service.UNCHECKED_FEE_NOTE: the amount isn't in the page text, it was read off an image or attachment
   const fromImage = (v.fees ?? []).filter((f) => /not in the page text: read from an image/.test(f.notes ?? "")).length;
-  if (fromImage) checks.push(`ค่าเทอม ${fromImage} แถวอ่านจากรูปหรือไฟล์แนบ ระบบตรวจกับข้อความหน้าเว็บไม่ได้: เทียบกับต้นฉบับก่อน`);
+  if (fromImage) check("fees", `${fromImage} แถวอ่านจากรูปหรือไฟล์แนบ ระบบตรวจกับข้อความหน้าเว็บไม่ได้: เทียบกับต้นฉบับก่อน`);
 
   // supabase_sync.rows_outside_licence: kept, but outside the grades on the OPEC licence of a group campus
   const outside = v.data_snapshot?.tuition_rows_licence_check;
   if (Array.isArray(outside) && outside.length) {
-    checks.push(`${outside.join(", ")}: อยู่นอกระดับชั้นในใบอนุญาต สช. อาจเป็นของวิทยาเขตอื่น หรือใบอนุญาตยังไม่อัปเดต ตรวจกับเว็บโรงเรียน`);
+    check("fees", `${outside.join(", ")}: อยู่นอกระดับชั้นในใบอนุญาต สช. อาจเป็นของวิทยาเขตอื่น หรือใบอนุญาตยังไม่อัปเดต ตรวจกับเว็บโรงเรียน`);
+  }
+
+  // supabase_sync.fetch_pending_versions: approving keeps OPEC's curriculum until one is picked in the review window
+  const cc = v.curriculum_conflict;
+  if (cc) {
+    const names = (codes: string[]) => codes.map((c) => cc.labels[c] ?? c).join(", ");
+    check("info", `หลักสูตรไม่ตรงกัน: OPEC บอก ${names(cc.opec)} แต่เว็บบอก ${names(cc.website)} เลือกได้ในหน้าเปิดดู`);
   }
 
   const cut = v.data_snapshot?.tuition_rows_above_licence;
-  if (Array.isArray(cut) && cut.length) notes.push(`ตัดชั้นที่ใบอนุญาตไม่ได้เปิดสอน ${cut.length} แถว (น่าจะเป็นของวิทยาเขตอื่น)`);
+  if (Array.isArray(cut) && cut.length) note("fees", `ตัดชั้นที่ใบอนุญาตไม่ได้เปิดสอน ${cut.length} แถว (น่าจะเป็นของวิทยาเขตอื่น)`);
   const feeNotes = (v.fees ?? []).map((f) => `${f.grade_label} ${f.notes ?? ""}`);
-  if (feeNotes.some((n) => /paid upfront for the whole year/.test(n))) notes.push("ใช้ยอดเต็มปี ไม่ใช่ราคาส่วนลดเมื่อจ่ายล่วงหน้า");
-  if (feeNotes.some((n) => /no annual: the site gives a per-term fee/.test(n))) notes.push("มีแค่ราคาต่อเทอม เว็บไม่ได้บอกว่าปีละกี่เทอม");
-  if (feeNotes.some((n) => /starting price|ราคาเริ่มต้น/i.test(n))) notes.push("เป็นราคาเริ่มต้นเท่านั้น");
+  if (feeNotes.some((n) => /paid upfront for the whole year/.test(n))) note("fees", "ใช้ยอดเต็มปี ไม่ใช่ราคาส่วนลดเมื่อจ่ายล่วงหน้า");
+  if (feeNotes.some((n) => /no annual: the site gives a per-term fee/.test(n))) note("fees", "มีแค่ราคาต่อเทอม เว็บไม่ได้บอกว่าปีละกี่เทอม");
+  if (feeNotes.some((n) => /starting price|ราคาเริ่มต้น/i.test(n))) note("fees", "เป็นราคาเริ่มต้นเท่านั้น");
   return { checks, notes };
 }
 
-/** Drafts worth opening before approving: a warning, tuition or a curriculum the site would lose, or fees read
- * with low confidence. A facility dropped or a draft with no fees at all is shown on the card but not singled out. */
+/** Drafts worth opening before approving: a warning, or tuition or a curriculum the site would lose.
+ * A facility dropped or a draft with no fees at all is shown on the card but not singled out. The model's own
+ * confidence score is left out: every amount is now checked against the page text instead. */
 export function needsLook(v: PendingVersionRecord): boolean {
   const hasFees = (v.fees ?? []).length > 0;
   return draftWarnings(v).checks.length > 0
     || (!hasFees && (v.previous_fees ?? []).length > 0)
-    || (v.removed_curriculums?.length ?? 0) > 0
-    || (hasFees && v.confidence_score != null && v.confidence_score < 0.5);
+    || (v.removed_curriculums?.length ?? 0) > 0;
 }
 
 /** What the site would show differently if this draft were approved, one line per approval part */
@@ -160,15 +181,15 @@ export function draftChanges(v: PendingVersionRecord): { lines: DraftChange[]; a
       ["loss", count("gone") ? `ค่าใช้จ่ายอื่นหาย ${count("gone")} รายการ` : ""],
       ["loss", count("priceless") ? `ค่าใช้จ่ายอื่นราคาหาย ${count("priceless")} รายการ` : ""],
     ],
-    "ค่าเทอมและค่าใช้จ่ายไม่เปลี่ยน"
+    "ไม่เปลี่ยน"
   );
 
   const safetyChanged = SAFETY_KEYS.filter((k) => yesNo(v.previous_safety?.[k]) !== yesNo(v.safety?.[k])).length;
   const safetyKnown = SAFETY_KEYS.some((k) => yesNo(v.safety?.[k]) !== "ไม่ระบุ" || yesNo(v.previous_safety?.[k]) !== "ไม่ระบุ");
   const safety = line(
     "safety",
-    [["new", safetyChanged ? `ความปลอดภัยเปลี่ยน ${safetyChanged} หัวข้อ` : ""]],
-    safetyKnown ? "ความปลอดภัยไม่เปลี่ยน" : "ไม่พบข้อมูลความปลอดภัยทั้งสองฝั่ง"
+    [["new", safetyChanged ? `เปลี่ยน ${safetyChanged} หัวข้อ` : ""]],
+    safetyKnown ? "ไม่เปลี่ยน" : "ไม่พบข้อมูลทั้งสองฝั่ง"
   );
 
   const added = v.added_curriculums ?? [];
@@ -183,7 +204,7 @@ export function draftChanges(v: PendingVersionRecord): { lines: DraftChange[]; a
       ["loss", fac.removed.length ? `สิ่งอำนวยความสะดวกหาย ${fac.removed.length} รายการ` : ""],
       ["new", programs ? `โปรแกรมเด่น ${programs} รายการ` : ""],
     ],
-    "หลักสูตรและสิ่งอำนวยความสะดวกไม่เปลี่ยน"
+    "ไม่เปลี่ยน"
   );
 
   const lines = [fee, safety, info];
