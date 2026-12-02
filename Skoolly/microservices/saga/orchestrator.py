@@ -15,6 +15,7 @@ class SagaRequest(BaseModel):
     homepage_url: str
     run_id: Optional[str] = None   # one batch run (school_scrape_log.run_id)
     shared_site: bool = False      # the website is shared with another school: the scraper looks for this campus's page
+    location: str = ""             # district and province: picks this campus's fee page on a multi-campus site
 
 # Seconds. A scrape loads pages with Playwright and may wait out several Gemini rate-limit
 # back-offs; validation and saving are quick. The caller (school_service.py)
@@ -73,6 +74,7 @@ def orchestrate_scrape_school(req: SagaRequest):
     code, scraper_resp = post_json("http://127.0.0.1:8001/scrape", {
         "school_name": req.school_name,
         "homepage_url": req.homepage_url,
+        "location": req.location,
         "shared_site": req.shared_site
     }, timeout=SCRAPE_TIMEOUT_S)
 

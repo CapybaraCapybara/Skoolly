@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Callable, Any, Optional
 
 from dotenv import load_dotenv
-from grade_years import year_rows
+from grade_years import grade_span, year_rows
 
 try:
     import psycopg
@@ -1407,11 +1407,13 @@ def _version_safety(cur, version_ids: list) -> dict[str, dict[str, Any]]:
     return {str(r.pop("version_id")): dict(r) for r in cur.fetchall()}
 
 
-def fetch_pending_versions(dsn: str | None = None) -> list[dict[str, Any]]:
+def fetch_pending_versions(opec_curriculums: dict[str, Any] | None = None,
+                           dsn: str | None = None) -> list[dict[str, Any]]:
     """
     Fetches all school versions that are pending admin review (UC-A04 Diff View).
     Includes related school info, version fees, extra fees, safety policies,
     curriculums, general info, facilities, and previous published version data.
+    opec_curriculums: as for approve_school_version, so the curriculums shown are the ones approving would set.
     """
     with db_connect(dsn, row_factory=dict_row) as conn:
         with conn.cursor() as cur:
@@ -1437,6 +1439,7 @@ def fetch_pending_versions(dsn: str | None = None) -> list[dict[str, Any]]:
                     s.official_website_url,
                     s.current_published_version_id,
                     s.curriculums as current_curriculums,
+                    s.curriculums_confirmed_at IS NOT NULL AS curriculums_locked,
                     s.pub_tuition_min_thb as current_pub_min_thb,
                     s.pub_tuition_max_thb as current_pub_max_thb,
                     s.pub_has_safeguarding_policy as current_has_safeguarding,
@@ -1472,7 +1475,20 @@ def fetch_pending_versions(dsn: str | None = None) -> list[dict[str, Any]]:
 
                 # Extract parsed fields from data_snapshot
                 snapshot = _snapshot(v.get("data_snapshot"))
-                v["scraped_curriculums"] = snapshot.get("curriculums") or ([snapshot.get("curriculum")] if snapshot.get("curriculum") else [])
+                # Curriculums in the OPEC vocabulary: the school's now, and what approving would set (same rule
+                # as approve_school_version). The site's own words stay in curriculums_from_site as evidence.
+                now = list(v.get("current_curriculums") or [])
+                code = v.get("opec_school_code")
+                after = (choose_curriculums(opec_curriculums[code], snapshot)
+                         if not v["curriculums_locked"] and opec_curriculums is not None and code in opec_curriculums
+                         else now)
+                v["previous_curriculums"] = [CURRICULUM_LABELS.get(c, c) for c in now]
+                v["scraped_curriculums"] = [CURRICULUM_LABELS.get(c, c) for c in after]
+                v["added_curriculums"] = [CURRICULUM_LABELS.get(c, c) for c in after if c not in now]
+                v["removed_curriculums"] = [CURRICULUM_LABELS.get(c, c) for c in now if c not in after]
+                site = snapshot.get("curriculums") or snapshot.get("curriculum") or []
+                v["curriculums_from_site"] = [x for x in (site if isinstance(site, list) else [site])
+                                              if str(x).strip().lower() not in ("unclear", "none", "unknown")]
                 v["scraped_general_info"] = snapshot.get("general_info") or {}
                 v["scraped_facilities"] = snapshot.get("facilities") or []
                 v["scraped_signature_programs"] = snapshot.get("signature_programs") or []
@@ -1494,13 +1510,11 @@ def fetch_pending_versions(dsn: str | None = None) -> list[dict[str, Any]]:
 
                     if prev_ver["created_at"]:
                         p_snap = _snapshot(prev_ver.get("data_snapshot"))
-                        v["previous_curriculums"] = p_snap.get("curriculums") or ([p_snap.get("curriculum")] if p_snap.get("curriculum") else v.get("current_curriculums") or [])
                         v["previous_facilities"] = p_snap.get("facilities") or []
                         v["previous_general_info"] = p_snap.get("general_info") or {}
                         p_date = prev_ver.get("submitted_at") or prev_ver.get("created_at")
                         v["previous_submitted_at"] = p_date.isoformat() if hasattr(p_date, "isoformat") else (str(p_date) if p_date else None)
                     else:
-                        v["previous_curriculums"] = v.get("current_curriculums") or []
                         v["previous_facilities"] = []
                         v["previous_general_info"] = {}
                         v["previous_submitted_at"] = None
@@ -1508,16 +1522,9 @@ def fetch_pending_versions(dsn: str | None = None) -> list[dict[str, Any]]:
                     v["previous_fees"] = []
                     v["previous_extra_fees"] = []
                     v["previous_safety"] = None
-                    v["previous_curriculums"] = v.get("current_curriculums") or []
                     v["previous_facilities"] = []
                     v["previous_general_info"] = {}
                     v["previous_submitted_at"] = None
-
-                # A scraped name is new only when it names a curriculum the school did not have. Compared as text,
-                # "A-Level" and "IGCSE" looked new next to the code BRITISH they belong to.
-                prev_codes = set(website_curriculum_codes({"curriculums": v["previous_curriculums"]}) or [])
-                v["added_curriculums"] = [c for c in v.get("scraped_curriculums") or []
-                                          if not set(website_curriculum_codes({"curriculums": [c]}) or []) <= prev_codes]
 
             return versions
 
@@ -1558,7 +1565,7 @@ APPROVAL_PARTS: dict[str, tuple[list[str], dict[str, str]]] = {
                {"version_safety": "security_guards, cctv_monitoring, nurse_medical_clinic, child_safeguarding_policy, "
                                   "air_quality_pm25_protocol, visitor_access_control, highlights, policy_summary, "
                                   "policy_url, source_published_at"}),
-    "info": (["general_info", "facilities", "signature_programs", "curriculums", "curriculum"], {}),
+    "info": (["general_info", "facilities", "signature_programs", "curriculums", "curriculum", "parent_info"], {}),
 }
 
 
@@ -1962,6 +1969,22 @@ def _same_web_data(cur, school_id: Any, result_data: dict[str, Any]) -> dict[str
     return next((r for r in cur.fetchall() if _web_data(r["data_snapshot"]) == new), None)
 
 
+# The host of a website URL in SQL: "https://www.wells.ac.th/campuses/x" -> "wells.ac.th"
+SITE_HOST = "^(?:https?://)?(?:www[.])?([^/:?#]+)"
+# Last school year (grade_years' 0-16 scale) each licence level reaches
+LEVEL_TOP = {"PRE_K": 1, "KINDERGARTEN": 4, "PRIMARY": 10, "LOWER_SEC": 13, "UPPER_SEC": 16}
+
+
+def rows_above_licence(rows: list[dict], levels: list[str] | None, curriculums: list[str] | None) -> list[dict]:
+    """Tuition rows that start above the highest grade this licence teaches. A group's one fee table hands every
+    campus all its grades (Wells Thong Lo, a nursery-K3 licence, got Grade 1-12). Only the top level is used:
+    OPEC's lower levels are less exact (a Nursery class is often filed under kindergarten)."""
+    top = max((LEVEL_TOP[lv] for lv in levels or [] if lv in LEVEL_TOP), default=None)
+    if top is None:
+        return []
+    return [r for r in rows if (span := grade_span(str(r.get("grade_level") or ""), curriculums or [])) and span[0] > top]
+
+
 def save_scraped_draft_version(school_id: str, result_data: dict[str, Any], dsn: str | None = None) -> dict[str, Any]:
     """
     Saves new scraped data as a draft version in school_data.school_versions
@@ -1976,13 +1999,29 @@ def save_scraped_draft_version(school_id: str, result_data: dict[str, Any], dsn:
             # FOR UPDATE: version numbers of one school are handed out one at a time (admin edits and the
             # trigger version_school_change take the same lock)
             cur.execute(
-                "SELECT school_id FROM school_data.schools WHERE school_id::text = %s OR opec_school_code = %s LIMIT 1 FOR UPDATE",
+                f"""SELECT s.school_id, s.levels_offered, s.curriculums,
+                          EXISTS (SELECT 1 FROM school_data.schools o
+                                  WHERE o.school_id <> s.school_id AND o.status = 'active'
+                                    AND lower(substring(o.official_website_url from '{SITE_HOST}'))
+                                        = lower(substring(s.official_website_url from '{SITE_HOST}'))) AS shared_site
+                   FROM school_data.schools s
+                   WHERE s.school_id::text = %s OR s.opec_school_code = %s LIMIT 1 FOR UPDATE OF s""",
                 (str(school_id), str(school_id)),
             )
             found = cur.fetchone()
             if not found:
                 raise ValueError(f"ไม่พบโรงเรียนรหัส {school_id} ใน Supabase")
             school_id = found["school_id"]
+
+            # A group site's fee table covers every campus. Only there: a school with a site of its own that lists
+            # more grades than its licence has most likely grown since OPEC's record (Mill Hill, Year 8-9).
+            # Kept in the snapshot, out of the fee rows, so the reviewer sees what was taken out and why.
+            other_campus = rows_above_licence(result_data.get("tuition_by_grade") or [], found["levels_offered"],
+                                              found["curriculums"]) if found["shared_site"] else []
+            if other_campus:
+                result_data = {**result_data,
+                               "tuition_by_grade": [r for r in result_data["tuition_by_grade"] if r not in other_campus],
+                               "tuition_rows_above_licence": other_campus}
 
             # Same data as the live version or a draft already waiting: log the run, make no new draft
             same = _same_web_data(cur, school_id, result_data)

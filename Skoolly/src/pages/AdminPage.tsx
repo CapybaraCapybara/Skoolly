@@ -21,6 +21,8 @@ import {
   Eye,
   SearchCheck,
   XCircle,
+  AlertTriangle,
+  Info,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatBackendTime } from "@/lib/format";
@@ -58,7 +60,7 @@ import { ConfirmActionModal } from "@/components/admin/ConfirmActionModal";
 import { RejectDraftForm } from "@/components/admin/RejectDraftForm";
 import { VersionApprovalModal } from "@/components/admin/VersionApprovalModal";
 import { ScraperLogsDashboard } from "@/components/admin/ScraperLogsDashboard";
-import { draftChanges } from "@/components/admin/draftChanges";
+import { draftChanges, draftWarnings, needsLook } from "@/components/admin/draftChanges";
 import { SchoolChangeHistory } from "@/components/admin/SchoolChangeHistory";
 import { CurriculumReview } from "@/components/admin/CurriculumReview";
 import { review, placeInitials } from "@/components/admin/reviewStyles";
@@ -106,6 +108,7 @@ export function AdminPage({
   const [curriculumConflicts, setCurriculumConflicts] = useState<number | null>(null);
   // The review inbox: fee drafts, curriculum conflicts, and schools OPEC no longer lists
   const [reviewSection, setReviewSection] = useState<"fees" | "curriculums" | "opec">("fees");
+  const [onlyNeedsLook, setOnlyNeedsLook] = useState(false);
   const [isPendingLoading, setIsPendingLoading] = useState(false);
   const [reviewingVersion, setReviewingVersion] = useState<PendingVersionRecord | null>(null);
   const [isVersionActionLoading, setIsVersionActionLoading] = useState(false);
@@ -1059,6 +1062,18 @@ export function AdminPage({
 
                     <div className="flex items-center gap-2">
                       {pendingVersions.length > 0 && (
+                        // drafts with a warning, something the site would lose, or low confidence
+                        <button
+                          type="button"
+                          onClick={() => setOnlyNeedsLook((v) => !v)}
+                          aria-pressed={onlyNeedsLook}
+                          className={cn(review.toolbarBtn, onlyNeedsLook && "border-amber-400 bg-amber-50 text-amber-800")}
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5" />
+                          <span>ต้องดูก่อน ({pendingVersions.filter(needsLook).length})</span>
+                        </button>
+                      )}
+                      {pendingVersions.length > 0 && (
                         <button
                           type="button"
                           onClick={() => setIsApproveAllOpen(true)}
@@ -1101,9 +1116,10 @@ export function AdminPage({
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 gap-4">
-                      {pendingVersions.map((v) => {
+                      {pendingVersions.filter((v) => !onlyNeedsLook || needsLook(v)).map((v) => {
                         const confScore = v.confidence_score ? Math.round(v.confidence_score * 100) : null;
                         const { lines, anythingNew } = draftChanges(v);
+                        const { checks, notes } = draftWarnings(v);
                         return (
                           <div key={v.version_id} className={cn(review.card, review.row, !anythingNew && "opacity-80")}>
                             <div className="min-w-0 space-y-1.5">
@@ -1125,6 +1141,12 @@ export function AdminPage({
                               </h3>
                               {/* what approving would change, the same lines as the review window */}
                               <ul className="space-y-0.5 pt-0.5 text-xs">
+                                {checks.map((c) => (
+                                  <li key={c} className="flex items-start gap-1.5 font-semibold text-amber-700">
+                                    <AlertTriangle className="mt-px size-3.5 shrink-0" />
+                                    <span>{c}</span>
+                                  </li>
+                                ))}
                                 {lines.map((l) => (
                                   <li key={l.part} className="flex items-start gap-2">
                                     <span
@@ -1140,6 +1162,12 @@ export function AdminPage({
                                     >
                                       {l.text}
                                     </span>
+                                  </li>
+                                ))}
+                                {notes.map((n) => (
+                                  <li key={n} className="flex items-start gap-1.5 text-[#78716c]">
+                                    <Info className="mt-px size-3.5 shrink-0" />
+                                    <span>{n}</span>
                                   </li>
                                 ))}
                               </ul>

@@ -194,7 +194,11 @@ export interface PendingVersionRecord {
   /** The live version's extra fees and facilities, to compare the draft with */
   previous_extra_fees?: VersionExtraFeeItem[];
   previous_facilities?: string[];
-  added_curriculums?: string[]; // scraped names whose curriculum code the school did not have before
+  /** Curriculum labels approving adds or drops; previous/scraped_curriculums are the labels now and after */
+  added_curriculums?: string[];
+  removed_curriculums?: string[];
+  curriculums_from_site?: string[]; // the website's own words the draft read them from
+  curriculums_locked?: boolean; // an admin decided this school's curriculums: approving keeps them
   previous_general_info?: {
     about?: string;
     founded?: string;

@@ -8,6 +8,7 @@ import type {
   CurriculumReviewResponse,
   SchoolVersion,
   VersionCompare, PublishedDetail } from "@/types/admin";
+import { forgetPublishedFees } from "@/api/feesApi";
 
 const API_BASE = ""; // Relative path to support Vite proxy and server middlewares
 
@@ -103,11 +104,15 @@ export async function restoreSchoolVersion(
   versionId: string,
   expectedVersionId: string | null
 ): Promise<{ version_id: string; version_number: number; restored_from: number }> {
-  return request(`/api/school/${schoolCode}/versions/${versionId}/restore`, "ย้อนเวอร์ชันไม่สำเร็จ", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ expected_version_id: expectedVersionId }),
-  });
+  try {
+    return await request(`/api/school/${schoolCode}/versions/${versionId}/restore`, "ย้อนเวอร์ชันไม่สำเร็จ", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ expected_version_id: expectedVersionId }),
+    });
+  } finally {
+    forgetPublishedFees(); // new fees may be live: the calculator loads them again
+  }
 }
 
 export async function resolveSchoolWebsite(schoolCode: string): Promise<OpecSchoolRecord | null> {
@@ -248,11 +253,15 @@ export async function approveVersion(versionId: string, keepLive: ApprovalPart[]
   max_tuition?: number | null;
   has_safeguarding?: boolean | null;
 }> {
-  return request(`/api/supabase/versions/${versionId}/approve`, "ไม่สามารถอนุมัติเวอร์ชันได้", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ keep_live: keepLive }),
-  });
+  try {
+    return await request(`/api/supabase/versions/${versionId}/approve`, "ไม่สามารถอนุมัติเวอร์ชันได้", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ keep_live: keepLive }),
+    });
+  } finally {
+    forgetPublishedFees(); // new fees may be live: the calculator loads them again
+  }
 }
 
 export async function rejectVersion(

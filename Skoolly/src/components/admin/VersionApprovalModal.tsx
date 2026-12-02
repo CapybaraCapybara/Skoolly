@@ -3,6 +3,7 @@ import { AlertTriangle, BookOpen, ChevronDown, CircleDollarSign, ExternalLink, L
 import type { PendingVersionRecord } from "@/types/admin";
 import type { ApprovalPart } from "@/api/adminApi";
 import { programCategoryLabel } from "@/lib/highlights";
+import { PARENT_INFO_GROUPS, parentInfoRows, type ParentInfoGroup } from "@/lib/labels";
 import { baht, formatBackendTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { SAFETY_LABELS } from "@/components/admin/VersionCompare";
@@ -109,6 +110,12 @@ export function VersionApprovalModal({
   const curricula = version.scraped_curriculums ?? [];
   const prevCurricula = version.previous_curriculums ?? version.current_curriculums ?? [];
   const added = new Set(version.added_curriculums ?? []);
+  const removed = new Set(version.removed_curriculums ?? []);
+  const siteCurricula = version.curriculums_from_site ?? [];
+  const aboveLicence: { grade_level?: string }[] = version.data_snapshot?.tuition_rows_above_licence ?? [];
+  const parentGroups = (Object.keys(PARENT_INFO_GROUPS) as ParentInfoGroup[])
+    .map((g) => ({ title: PARENT_INFO_GROUPS[g].title, rows: parentInfoRows(version.data_snapshot?.parent_info, g) }))
+    .filter((g) => g.rows.length > 0);
   const programs = version.scraped_signature_programs ?? [];
   const about = version.scraped_general_info?.about;
 
@@ -166,6 +173,12 @@ export function VersionApprovalModal({
               )}
               <MoreButton hidden={sameFees} open={showSame.fees} onClick={() => setShowSame((s) => ({ ...s, fees: !s.fees }))} />
             </>
+          )}
+          {aboveLicence.length > 0 && (
+            <p className="mt-2 text-xs text-[#a8a29e]">
+              ตัดออก {aboveLicence.length} แถว เพราะเป็นชั้นที่สูงกว่าที่ใบอนุญาต สช. ของโรงเรียนนี้เปิดสอน (น่าจะเป็นของวิทยาเขตอื่น):{" "}
+              {aboveLicence.map((r) => r.grade_level).join(", ")}
+            </p>
           )}
         </Block>
 
@@ -256,7 +269,18 @@ export function VersionApprovalModal({
         <Block title="หลักสูตร">
           <div className="grid gap-x-3 gap-y-1 text-xs sm:grid-cols-[3.5rem_1fr]">
             <span className="text-[#a8a29e]">ใช้อยู่</span>
-            <span className="text-[#57534e]">{prevCurricula.length ? prevCurricula.join(", ") : "—"}</span>
+            <span className="text-[#57534e]">
+              {prevCurricula.length
+                ? prevCurricula.map((c, i) => (
+                    <span key={c}>
+                      {i > 0 && ", "}
+                      <span className={removed.has(c) ? "text-rose-700 line-through" : ""} title={removed.has(c) ? "จะหายจากหน้าเว็บ" : undefined}>
+                        {c}
+                      </span>
+                    </span>
+                  ))
+                : "—"}
+            </span>
             <span className="text-[#a8a29e]">ร่างนี้</span>
             <span className="text-warm-charcoal">
               {curricula.length
@@ -271,7 +295,16 @@ export function VersionApprovalModal({
                   ))
                 : "—"}
             </span>
+            {siteCurricula.length > 0 && (
+              <>
+                <span className="text-[#a8a29e]">คำบนเว็บ</span>
+                <span className="text-[#a8a29e]">{siteCurricula.join(", ")}</span>
+              </>
+            )}
           </div>
+          {version.curriculums_locked && (
+            <p className="mt-1.5 text-xs text-[#a8a29e]">แอดมินยืนยันหลักสูตรของโรงเรียนนี้ไว้แล้ว อนุมัติร่างนี้หลักสูตรก็ไม่เปลี่ยน</p>
+          )}
         </Block>
 
         {fac.added.length + fac.removed.length + fac.kept.length > 0 && (
@@ -310,6 +343,20 @@ export function VersionApprovalModal({
             </ul>
           </Block>
         )}
+
+        {/* list items were checked against the page; sentences are the model's summary: check them here */}
+        {parentGroups.map((g) => (
+          <Block key={g.title} title={g.title}>
+            <dl className="grid gap-x-3 gap-y-0.5 text-xs sm:grid-cols-[6.5rem_1fr]">
+              {g.rows.map((r) => (
+                <div key={r.label} className="contents">
+                  <dt className="text-[#a8a29e]">{r.label}</dt>
+                  <dd className="text-[#57534e]">{r.text}</dd>
+                </div>
+              ))}
+            </dl>
+          </Block>
+        ))}
 
         {about && (
           <details className="text-xs">

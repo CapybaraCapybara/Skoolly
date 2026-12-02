@@ -139,6 +139,7 @@ def fetch_school_sources(opec_code: str, dsn: str | None = None) -> dict[str, An
                        COALESCE((v.data_snapshot->'web_origin'->>'approved_at')::timestamptz, v.reviewed_at) AS approved_at,
                        v.data_snapshot->'signature_programs' AS signature_programs,
                        v.data_snapshot->'facilities' AS facilities,
+                       v.data_snapshot->'parent_info' AS parent_info,
                        o.data_snapshot->>'fetched_at' AS opec_fetched_at, o.created_at AS opec_imported_at
                 FROM school_data.schools s
                 LEFT JOIN school_data.school_versions v ON v.version_id = s.current_published_version_id
@@ -159,6 +160,7 @@ def fetch_school_sources(opec_code: str, dsn: str | None = None) -> dict[str, An
     website = None
     signature_programs = None
     facilities = None
+    parent_info = None
     if row["has_web_data"]:
         website = {
             "page_url": row["scraped_page_url"],
@@ -173,6 +175,7 @@ def fetch_school_sources(opec_code: str, dsn: str | None = None) -> dict[str, An
             ]
         if isinstance(row["facilities"], list):
             facilities = [f for f in row["facilities"] if isinstance(f, str) and f.strip()]
+        parent_info = _parent_info(row["parent_info"])
 
     return {
         "opec": {
@@ -187,4 +190,21 @@ def fetch_school_sources(opec_code: str, dsn: str | None = None) -> dict[str, An
         "safety": dict(safety, highlights=list(safety["highlights"] or [])) if safety else None,
         "signature_programs": signature_programs,
         "facilities": facilities,
+        "parent_info": parent_info,
     }
+
+
+def _parent_info(raw: Any) -> dict[str, Any] | None:
+    """The scraped parent_info fields that say something: text, or lists of names. A class size with no number
+    ("classes are kept small") is dropped: it tells a parent nothing they can compare."""
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, Any] = {}
+    for key, value in raw.items():
+        if isinstance(value, str) and value.strip():
+            out[key] = value.strip()
+        elif isinstance(value, list) and (items := [v.strip() for v in value if isinstance(v, str) and v.strip()]):
+            out[key] = items
+    if not any(ch.isdigit() for ch in str(out.get("class_size") or "")):
+        out.pop("class_size", None)
+    return out or None

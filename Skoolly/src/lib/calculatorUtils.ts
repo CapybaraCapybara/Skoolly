@@ -69,6 +69,8 @@ export interface FeeItemBreakdown {
   notes?: string;
   /** Admission fee with no single amount: several rows by grade, or none published */
   amountUnknown?: "by_grade" | "missing";
+  /** Deposits only. "yes": the school pays it back, shown but outside the totals; "unknown": counted, labelled */
+  refund?: "yes" | "no" | "unknown";
 }
 
 export interface YearlyScheduleRow {
@@ -91,6 +93,8 @@ export interface CalculationResult {
   totalAddonsTHB: number;
   lineItems: FeeItemBreakdown[];
   yearlySchedule: YearlyScheduleRow[];
+  /** Paid at entry and given back on leaving: outside every total above */
+  refundableDepositTHB: number;
 }
 
 /** Every fee is published in baht, so the calculator shows baht only */
@@ -139,6 +143,14 @@ export function findAdmissionFees(school?: ScrapedSchoolData | null) {
     ),
     deposit: pickFee(school, (n) => /deposit/i.test(n) && !/boarding/i.test(n)),
   };
+}
+
+/** What the school's own words say about getting a deposit back. The refundable column is never filled, so the
+ * name and notes decide: "Refundable Deposit", "refundable upon withdrawal" vs "non-refundable camp deposit". */
+export function depositRefund(row: ScrapedHiddenCost | undefined): "yes" | "no" | "unknown" {
+  const text = `${row?.name ?? ""} ${row?.notes ?? ""}`;
+  if (/non[-\s]?refundable|ไม่(?:สามารถ)?(?:ขอ)?คืน/i.test(text)) return "no";
+  return /refund|คืน/i.test(text) ? "yes" : "unknown";
 }
 
 /**
@@ -218,22 +230,27 @@ export function calculateSchoolCosts(school: ScrapedSchoolData, state: Calculato
   let oneTimeTotalTHB = 0;
   const lineItems: FeeItemBreakdown[] = [];
   const fees = findAdmissionFees(school);
-  const admissionCards: [string, FeePick, string][] = [
-    ["ค่าสมัคร", fees.application, ""],
-    ["ค่าแรกเข้า", (state.childTier === "second_child" && fees.sibling) || fees.entrance, ""],
-    ["เงินประกัน", fees.deposit, "คืนเมื่อลาออกหรือจบ"],
+  const admissionCards: [string, FeePick][] = [
+    ["ค่าสมัคร", fees.application],
+    ["ค่าแรกเข้า", (state.childTier === "second_child" && fees.sibling) || fees.entrance],
+    ["เงินประกัน", fees.deposit],
   ];
-  for (const [name, row, defaultNote] of admissionCards) {
+  let refundableDepositTHB = 0;
+  for (const [name, row] of admissionCards) {
     const amount = row !== "by_grade" && hasAmount(row) ? row.amount_thb : null;
-    oneTimeTotalTHB += amount ?? 0;
+    const refund = name === "เงินประกัน" && row !== "by_grade" ? depositRefund(row) : null;
+    // a deposit the school pays back is money parked, not spent: shown on its own, outside the totals
+    if (refund === "yes") refundableDepositTHB += amount ?? 0;
+    else oneTimeTotalTHB += amount ?? 0;
     lineItems.push({
       category: "One-Time Mandatory",
       name,
       unitAmountTHB: amount ?? 0,
       totalAmountTHB: amount ?? 0,
       isOneTime: true,
-      notes: row === "by_grade" ? "เลือกตามชั้นในบริการเสริม" : amount === null ? "ไม่ระบุในเอกสาร" : (row?.notes || defaultNote),
+      notes: row === "by_grade" ? "เลือกตามชั้นในบริการเสริม" : amount === null ? "ไม่ระบุในเอกสาร" : row?.notes,
       amountUnknown: row === "by_grade" ? "by_grade" : amount === null ? "missing" : undefined,
+      refund: amount === null ? undefined : refund ?? undefined,
     });
   }
 
@@ -334,5 +351,6 @@ export function calculateSchoolCosts(school: ScrapedSchoolData, state: Calculato
     totalAddonsTHB,
     lineItems,
     yearlySchedule,
+    refundableDepositTHB,
   };
 }

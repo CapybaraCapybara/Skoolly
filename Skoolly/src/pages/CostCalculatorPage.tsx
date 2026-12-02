@@ -968,6 +968,12 @@ export function CostCalculatorPage({
                       </div>
                     </div>
                     {/* The school's own refund terms ("refundable" / "non-refundable" + notes) */}
+                    {item.refund === "yes" && (
+                      <span className="mt-2 block text-[11px] font-semibold text-teal-700">ได้คืนภายหลัง · ไม่รวมในยอดรวม</span>
+                    )}
+                    {item.refund === "unknown" && (
+                      <span className="mt-2 block text-[11px] font-semibold text-warm-bronze">ไม่ระบุว่าคืนหรือไม่ · รวมในยอดรวมแล้ว</span>
+                    )}
                     {item.notes && (
                       <span className="text-[11px] text-warm-charcoal/60 mt-2 block">{item.notes}</span>
                     )}
@@ -1148,6 +1154,11 @@ export function CostCalculatorPage({
                   <span className="text-xs text-white/60 mt-1 block">
                     {currentSchool ? `${calcState.durationYears} ปีการศึกษา` : "เลือกโรงเรียนเพื่อเริ่มคำนวณ"}
                   </span>
+                  {results && results.refundableDepositTHB > 0 && (
+                    <span className="mt-1.5 block text-xs text-white/80">
+                      + เงินประกัน {formatCurrency(results.refundableDepositTHB)} จ่ายตอนเข้า ได้คืนเมื่อลาออกหรือจบ
+                    </span>
+                  )}
                 </div>
 
                 {/* Sub Stats Grid */}

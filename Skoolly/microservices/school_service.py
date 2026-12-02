@@ -314,14 +314,21 @@ def _shared_websites() -> set[str]:
             GROUP BY 1 HAVING count(*) > 1""").fetchall()}
 
 
-def _scrape_via_saga(school_id, school_name: str, website: str, run_id: str, shared_site: bool = False) -> dict:
+def _school_location(school_code) -> str:
+    """ "district province" of a school by OPEC code, for the scraper to tell campuses apart ("" if unknown)."""
+    s = _find_school(get_current_schools(), str(school_code)) or {}
+    return " ".join(p for p in (s.get("district"), s.get("province")) if p)
+
+
+def _scrape_via_saga(school_id, school_name: str, website: str, run_id: str, shared_site: bool = False,
+                     location: str = "") -> dict:
     """One school through the Saga (orchestrator -> scraper -> validator -> save_service, which saves the draft).
 
     Returns {"saved": the save_service answer} or {"error": text, "fail_status": school_scrape_log status}."""
     try:
         resp = requests.post(ORCHESTRATOR_URL, json={"school_id": str(school_id), "school_name": school_name,
                                                      "homepage_url": website, "run_id": run_id,
-                                                     "shared_site": shared_site},
+                                                     "shared_site": shared_site, "location": location},
                              timeout=SAGA_TIMEOUT_S)
     except requests.Timeout as ex:
         return {"error": f"Timeout: {ex}", "fail_status": "timeout"}
@@ -359,7 +366,8 @@ def step_scrape_school(progress, school_id, school_name, website):
         raise RuntimeError(f"เรียก {', '.join(down)} ไม่ได้ ปิดหน้าต่าง start-dev.bat แล้วเปิดใหม่ แล้วลองอีกครั้ง")
     progress(f"กำลัง scrape ค่าเทอม: {school_name}", 15, 100, f"เริ่มสแกน {website} ({school_name})")
     t_req = time.time()
-    out = _scrape_via_saga(school_id, school_name, website, str(uuid.uuid4()), website in _shared_websites())
+    out = _scrape_via_saga(school_id, school_name, website, str(uuid.uuid4()), website in _shared_websites(),
+                           _school_location(school_id))
     if "error" in out:
         # Logged like a batch failure, so Scrape Logs shows it
         log_school_scrape(school_id=school_id, phase="extract", status=out["fail_status"], page_scraped=website,
@@ -430,7 +438,8 @@ def step_batch_scrape_websites(progress, max_schools: Optional[int] = None):
         progress(f"กำลัง Scrape: {name} ({curr_num}/{total})", curr_num, total, f"[{curr_num}/{total}] กำลังสแกน {website}")
 
         t_req = time.time()
-        out = _scrape_via_saga(school_id, name, website, batch_run_id, website in shared)
+        location = " ".join(p for p in (s.get("district"), s.get("province")) if p) or _school_location(s.get("school_code"))
+        out = _scrape_via_saga(school_id, name, website, batch_run_id, website in shared, location)
         saved = "saved" in out
         error_msg, fail_status = out.get("error", ""), out.get("fail_status", "error")
         elapsed = round(time.time() - t_req, 2)
@@ -631,7 +640,7 @@ def post_clear_supabase_data():
 @app.get("/api/supabase/pending-versions")
 def get_pending_versions_endpoint():
     try:
-        return fetch_pending_versions()
+        return fetch_pending_versions({str(s.get("school_code")).strip(): s.get("curriculums") for s in get_current_schools()})
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

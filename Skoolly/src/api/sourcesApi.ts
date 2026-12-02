@@ -7,6 +7,7 @@
  */
 
 import { formatBackendTime } from "@/lib/format";
+import type { ParentInfo } from "@/lib/labels";
 
 export interface SchoolSafetyDetail {
   security_guards: boolean | null;
@@ -69,6 +70,8 @@ export interface SchoolSources {
   /** From the published website version. null = not collected yet; [] = the site mentions none */
   signature_programs: SignatureProgram[] | null;
   facilities: string[] | null;
+  /** Class size, school bus, meals, admissions... from the published website version; null when none */
+  parent_info?: ParentInfo | null;
 }
 
 export async function getSchoolSources(schoolCode: string): Promise<SchoolSources | null> {

@@ -82,6 +82,46 @@ function line(part: ApprovalPart, pieces: Piece[], nothing: string): DraftChange
   return { part, kind, text: shown.length ? shown.map(([, t]) => t).join(" · ") : nothing };
 }
 
+/**
+ * What the admin should check before approving, from what the scraper already recorded.
+ * checks: may be wrong (fees from an older year, a big price jump). notes: changed on purpose, worth a glance.
+ */
+export function draftWarnings(v: PendingVersionRecord): { checks: string[]; notes: string[] } {
+  const checks: string[] = [];
+  const notes: string[] = [];
+  // the scraper's note when the page names fees for a later year than the draft holds (NIS)
+  const newer = v.confidence_reasoning?.match(/ค่าเทอมปี (\d{4}) ที่ใหม่กว่าปี (\S+)/);
+  if (newer) checks.push(`ค่าเทอมอาจเป็นปีเก่า: ร่างนี้ปี ${newer[2]} แต่เว็บมีปี ${newer[1]}`);
+
+  const before = new Map((v.previous_fees ?? []).map((f) => [f.grade_label, f.annual_thb]));
+  const jumps = (v.fees ?? []).filter((f) => {
+    const b = before.get(f.grade_label);
+    return b && f.annual_thb && Math.abs(f.annual_thb - b) / b > 0.3;
+  });
+  if (jumps.length) {
+    const j = jumps[0];
+    checks.push(`ค่าเทอมเปลี่ยนเกิน 30%: ${j.grade_label} ${baht(before.get(j.grade_label) ?? 0)} → ${baht(j.annual_thb ?? 0)}${jumps.length > 1 ? ` และอีก ${jumps.length - 1} ชั้น` : ""}`);
+  }
+
+  const cut = v.data_snapshot?.tuition_rows_above_licence;
+  if (Array.isArray(cut) && cut.length) notes.push(`ตัดชั้นที่ใบอนุญาตไม่ได้เปิดสอน ${cut.length} แถว (น่าจะเป็นของวิทยาเขตอื่น)`);
+  const feeNotes = (v.fees ?? []).map((f) => `${f.grade_label} ${f.notes ?? ""}`);
+  if (feeNotes.some((n) => /paid upfront for the whole year/.test(n))) notes.push("ใช้ยอดเต็มปี ไม่ใช่ราคาส่วนลดเมื่อจ่ายล่วงหน้า");
+  if (feeNotes.some((n) => /no annual: the site gives a per-term fee/.test(n))) notes.push("มีแค่ราคาต่อเทอม เว็บไม่ได้บอกว่าปีละกี่เทอม");
+  if (feeNotes.some((n) => /starting price|ราคาเริ่มต้น/i.test(n))) notes.push("เป็นราคาเริ่มต้นเท่านั้น");
+  return { checks, notes };
+}
+
+/** Drafts worth opening before approving: a warning, tuition or a curriculum the site would lose, or fees read
+ * with low confidence. A facility dropped or a draft with no fees at all is shown on the card but not singled out. */
+export function needsLook(v: PendingVersionRecord): boolean {
+  const hasFees = (v.fees ?? []).length > 0;
+  return draftWarnings(v).checks.length > 0
+    || (!hasFees && (v.previous_fees ?? []).length > 0)
+    || (v.removed_curriculums?.length ?? 0) > 0
+    || (hasFees && v.confidence_score != null && v.confidence_score < 0.5);
+}
+
 /** What the site would show differently if this draft were approved, one line per approval part */
 export function draftChanges(v: PendingVersionRecord): { lines: DraftChange[]; anythingNew: boolean } {
   const fees = v.fees ?? [];
@@ -128,6 +168,7 @@ export function draftChanges(v: PendingVersionRecord): { lines: DraftChange[]; a
     "info",
     [
       ["new", added.length ? `หลักสูตรใหม่ ${added.join(", ")}` : ""],
+      ["loss", v.removed_curriculums?.length ? `หลักสูตรหาย ${v.removed_curriculums.join(", ")}` : ""],
       ["new", fac.added.length ? `สิ่งอำนวยความสะดวกใหม่ ${fac.added.length} รายการ` : ""],
       ["loss", fac.removed.length ? `สิ่งอำนวยความสะดวกหาย ${fac.removed.length} รายการ` : ""],
       ["new", programs ? `โปรแกรมเด่น ${programs} รายการ` : ""],

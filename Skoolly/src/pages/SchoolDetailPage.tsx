@@ -10,7 +10,15 @@ import {
 } from "@/api/sourcesApi";
 import { SchoolMonogram } from "@/components/schools/SchoolMonogram";
 import { baht, formatBackendTime } from "@/lib/format";
-import { badgeLabel, curriculumLabel, schoolNames } from "@/lib/labels";
+import {
+  badgeLabel,
+  curriculumLabel,
+  PARENT_INFO_GROUPS,
+  parentInfoRows,
+  schoolNames,
+  type ParentInfo,
+  type ParentInfoGroup,
+} from "@/lib/labels";
 import {
   ACCREDITATION_KIND_LABELS,
   explainAccreditations,
@@ -59,6 +67,28 @@ const SAFETY_ITEMS: { key: keyof Omit<SchoolSafetyDetail, "highlights" | "policy
   { key: "nurse_medical_clinic", label: "ห้องพยาบาลและพยาบาล" },
   { key: "air_quality_pm25_protocol", label: "มาตรการรับมือฝุ่น PM2.5" },
 ];
+
+/** A topic read off the school's website (learning, school life, admission); hidden when the site says nothing on it */
+function WebInfoCard({ group, info, date }: { group: ParentInfoGroup; info?: ParentInfo | null; date: string | null }) {
+  const rows = parentInfoRows(info, group);
+  if (!rows.length) return null;
+  return (
+    <div className="bg-white rounded-2xl border border-slate-100 p-6 shadow-xs">
+      <h2 className="font-semibold text-navy-900 text-lg mb-3">{PARENT_INFO_GROUPS[group].title}</h2>
+      <dl className="space-y-3 text-sm">
+        {rows.map((r) => (
+          <div key={r.label} className="sm:grid sm:grid-cols-[11rem_1fr] sm:gap-4">
+            <dt className="text-slate-500">{r.label}</dt>
+            <dd className="mt-0.5 leading-relaxed text-slate-700 sm:mt-0">{r.text}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-4 border-t border-slate-100 pt-3 text-xs text-slate-500">
+        ข้อมูลจากเว็บไซต์โรงเรียน{date ? ` ณ ${date}` : ""}
+      </p>
+    </div>
+  );
+}
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 export function SchoolDetailPage({ school, onBack, onForum, onOpenCalculator }: SchoolDetailPageProps) {
@@ -129,6 +159,8 @@ export function SchoolDetailPage({ school, onBack, onForum, onOpenCalculator }: 
   const programs = sources?.signature_programs ?? null;
   const programCategories = [...new Set((programs ?? []).map((p) => programCategoryLabel(p.category)))];
   const facilities = sources?.facilities ?? [];
+  const parentInfo = sources?.parent_info;
+  const discounts = parentInfoRows(parentInfo, "fees");
   const accreditationGroups = groupByKind(explainAccreditations(detail.accreditation ?? []));
 
   return (
@@ -287,6 +319,8 @@ export function SchoolDetailPage({ school, onBack, onForum, onOpenCalculator }: 
                 )}
               </div>
 
+              <WebInfoCard group="learning" info={parentInfo} date={websiteDate} />
+
               {/* Facilities: hidden until the published website version lists some */}
               {facilities.length > 0 && (
                 <div className="bg-white rounded-2xl border border-slate-100 p-6 shadow-xs">
@@ -303,6 +337,9 @@ export function SchoolDetailPage({ school, onBack, onForum, onOpenCalculator }: 
                   </div>
                 </div>
               )}
+
+              <WebInfoCard group="life" info={parentInfo} date={websiteDate} />
+              <WebInfoCard group="admission" info={parentInfo} date={websiteDate} />
 
               {/* Accreditation: from ISAT, grouped by how strong the recognition is */}
               <div className="bg-white rounded-2xl border border-slate-100 p-6 shadow-xs">
@@ -432,6 +469,8 @@ export function SchoolDetailPage({ school, onBack, onForum, onOpenCalculator }: 
                     ["ระดับชั้น", detail.levelRange || school.grades || "ไม่มีข้อมูล"],
                     ["หอพัก", detail.isBoarding ? "มี" : "ไม่มี"],
                     ["สมาชิก ISAT", detail.isIsatMember ? "เป็นสมาชิก" : "ไม่ได้เป็นสมาชิก"],
+                    // from the school's website, only when it says
+                    ...parentInfoRows(parentInfo, "basics").map((r) => [r.label, r.text]),
                   ].map(([k, v]) => (
                     <div key={k} className="flex justify-between text-sm py-1 border-b border-slate-50 last:border-0">
                       <span className="text-slate-500">{k}</span>
@@ -624,6 +663,14 @@ export function SchoolDetailPage({ school, onBack, onForum, onOpenCalculator }: 
                       </a>
                     )}
                   </div>
+                </div>
+              )}
+
+              {discounts.length > 0 && (
+                <div className="mb-6 rounded-xl border border-slate-100 bg-slate-50 px-4 py-3.5">
+                  <h3 className="text-sm font-semibold text-navy-900">{PARENT_INFO_GROUPS.fees.title}</h3>
+                  <p className="mt-1 text-sm leading-relaxed text-slate-600">{discounts[0].text}</p>
+                  <p className="mt-1.5 text-xs text-slate-500">ข้อมูลจากเว็บไซต์โรงเรียน{websiteDate ? ` ณ ${websiteDate}` : ""}</p>
                 </div>
               )}
 
