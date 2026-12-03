@@ -75,7 +75,8 @@ def validate_result(data: Dict[str, Any]) -> tuple[list[str], list[str]]:
         else:
             if not isinstance(safety.get("highlights", []), list):
                 errors.append("'safety_and_security.highlights' must be a list.")
-            if "policy_summary" in safety and not isinstance(safety.get("policy_summary"), str):
+            # None is fine: the scraper empties a summary that is not copied word for word from the page
+            if safety.get("policy_summary") is not None and not isinstance(safety["policy_summary"], str):
                 errors.append("'safety_and_security.policy_summary' must be a string.")
 
     return errors, warnings

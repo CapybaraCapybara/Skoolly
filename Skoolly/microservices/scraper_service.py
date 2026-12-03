@@ -956,6 +956,27 @@ def clean_page_text(html, max_chars=9000):
     text = re.sub(r"\n{2,}", "\n", text).strip()
     return text[:max_chars]
 
+
+def page_text(page, max_chars=9000) -> str:
+    """The open page's text plus its iframes' (ISA Koh Lanta's fee tables are Wix tables in iframes, which
+    page.content() leaves out). Lazy iframes stay empty until scrolled into view, so scroll down first."""
+    text = clean_page_text(page.content(), max_chars=10 ** 6)
+    frames = page.frames[1:9]
+    if frames:
+        try:
+            page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+            page.wait_for_timeout(1500)
+        except Exception:
+            pass
+    for frame in frames:
+        try:
+            inner = clean_page_text(frame.content(), max_chars=10 ** 6)
+        except Exception:  # detached or cross-origin frame that went away
+            continue
+        if inner:
+            text += f"\n=== EMBEDDED FRAME ===\n{inner}"
+    return text[:max_chars]
+
 def find_pdf_urls(page, max_pdfs=2, network_seen=None):
     scored: dict[str, int] = {}
     def bump(url, score):
@@ -1205,7 +1226,7 @@ def fee_signal(page, allowed=lambda url: True) -> bool:
     """Whether the open page shows tuition itself: 3+ prices near fee words, or a fee-named image or PDF that
     exists. A page that only links to fees, or lists insurance and referral credits, has none.
     allowed: the robots.txt check, so a PDF robots.txt forbids is not even asked for."""
-    text = clean_page_text(page.content(), max_chars=10 ** 6)
+    text = page_text(page, max_chars=10 ** 6)
     prices = [v for a, b in MONEY_NEAR_FEE.findall(text) if 10_000 <= (v := int(re.sub(r"\D", "", a or b))) <= 3_000_000]
     return (len(prices) >= 3 or bool(find_fee_images(page))
             or any(fee_named(urlsplit(u).path.rsplit("/", 1)[-1]) and allowed(u) and _pdf_alive(page, u)
@@ -1726,8 +1747,7 @@ def scrape_endpoint(req: ScrapeRequest):
                     status="ok" if fee_page_discovery == "found" else "fallback"
                 )
 
-                fee_html = page.content()
-                fee_text = clean_page_text(fee_html, max_chars=FEE_PAGE_CHARS)
+                fee_text = page_text(page, max_chars=FEE_PAGE_CHARS)
                 combined_text = f"=== HOMEPAGE ({start_url}) ===\n" + (fee_text if target_fee_url == start_url else homepage_text)
                 if target_fee_url != start_url:
                     combined_text += f"\n\n=== TUITION & FEE PAGE ({target_fee_url}) ===\n" + fee_text
