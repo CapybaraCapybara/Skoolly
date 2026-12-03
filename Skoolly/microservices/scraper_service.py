@@ -648,43 +648,21 @@ def find_campus_link(page, phrase: str) -> str:
     return (in_href or in_text or [""])[0]
 
 
-def apply_confidence_caps(
-    extraction: dict,
-    fee_page_discovery: str,
-    identity_verified: bool,
-    campus_missing: bool = False
-) -> dict:
-    """
-    Enforces business integrity caps on AI confidence score:
-    - If school identity is not verified: cap at 0.3
-    - Else if fee page was fallback or no candidates found: cap at 0.4
-    - Else if a group site shared by several campuses has no page for this one: cap at 0.4
-    """
-    orig_conf = extraction.get("confidence")
-    if orig_conf is None:
-        return extraction
-
-    cap_limit = None
-    reasons = []
-
-    if not identity_verified:
-        cap_limit = 0.3
-        reasons.append("identity_verified is False (school brand tokens missing in scraped text)")
-    elif fee_page_discovery in ("fallback_homepage", "no_candidates"):
-        cap_limit = 0.4
-        reasons.append(f"fee_page_discovery is '{fee_page_discovery}'")
-    elif campus_missing:
-        cap_limit = 0.4
-        reasons.append("the website is shared with other campuses and has no page for this one, "
-                       "so the fees may be another campus's")
-
-    if cap_limit is not None and orig_conf > cap_limit:
-        extraction["confidence"] = cap_limit
-        orig_reason = extraction.get("confidence_reasoning", "")
-        cap_note = f"(Capped confidence to {cap_limit} because: {', '.join(reasons)})"
-        extraction["confidence_reasoning"] = f"{orig_reason} {cap_note}".strip()
-
-    return extraction
+def score_draft(ai_conf, passed: int, failed: int, limits: list) -> tuple[float, list[str]]:
+    """The draft's confidence, built so an admin can see where it comes from: the model's own score, lowered by
+    the share of what it extracted that the checks against the page threw away (half weight: a dropped item is a
+    sign the rest may be shaky, not proof), then capped by what the scraper knows is unsure. limits holds
+    (cap, why) pairs. Returns the score and one Thai line per factor."""
+    score = float(ai_conf) if isinstance(ai_conf, (int, float)) else 0.5
+    reasons = [f"AI ประเมินเอง {round(score * 100)}%"]
+    if passed + failed:
+        score *= 0.5 + 0.5 * passed / (passed + failed)
+        reasons.append(f"ตรวจกับหน้าเว็บผ่าน {passed}/{passed + failed} รายการ")
+    for cap, why in sorted(limits, reverse=True):  # every cap that bites is listed, not just the lowest
+        if score > cap:
+            score = cap
+            reasons.append(f"ไม่เกิน {round(cap * 100)}%: {why}")
+    return round(score, 2), reasons
 
 def _squash(text: str) -> str:
     return re.sub(r"\s+", " ", text or "").strip().lower()
@@ -1339,7 +1317,11 @@ The text in safety_and_security, signature_programs and parent_info is shown to 
 and is checked against the content above: text that is not there is thrown away. Do not write descriptions or
 summaries of your own.
 
-Give an honest confidence score (0-1) for how complete and clear the data actually is, and briefly explain your reasoning.
+Give a confidence score (0-1) for how sure you are that what you extracted is correct for this school and campus:
+high when the content states it plainly (a clear fee table with grade names, explicit statements); low when you had
+to guess or interpret (unclear grade names, several campuses or years mixed on one page, partial tables, figures
+whose meaning is unclear). Missing data does NOT lower the score: leave it empty instead of guessing.
+Briefly explain your reasoning, in Thai.
 Respond only via the provided JSON schema."""
     if attachments:
         prompt += (
@@ -1847,13 +1829,15 @@ def scrape_endpoint(req: ScrapeRequest):
                 extraction = call_with_retry(client, ai_extract, client, req.school_name, combined_text, attachments,
                                              log_fn=add_log)
 
-                # Apply centralized confidence capping (identity mismatch <= 0.3, fee discovery fallback <= 0.4)
-                extraction = apply_confidence_caps(extraction, fee_page_discovery, identity_verified, campus_missing)
+                ai_confidence = extraction.get("confidence")
+                # What the checks against the page kept and threw away, for the confidence score
+                passed = failed = 0
 
                 kept_programs, dropped_programs = keep_programs_with_evidence(
                     extraction.get("signature_programs"), combined_text
                 )
                 extraction["signature_programs"] = kept_programs
+                passed, failed = passed + len(kept_programs), failed + len(dropped_programs)
 
                 stages = [c for c in extraction.get("curriculums") or [] if NOT_A_CURRICULUM.search(str(c).strip())]
                 extraction["curriculums"] = [c for c in extraction.get("curriculums") or [] if c not in stages]
@@ -1867,6 +1851,7 @@ def scrape_endpoint(req: ScrapeRequest):
                 for key, holder in checks:
                     kept_items, dropped_items = keep_items_in_text(holder.get(key), combined_text)
                     holder[key] = kept_items
+                    passed, failed = passed + len(kept_items), failed + len(dropped_items)
                     if dropped_items:
                         add_log("unverified_items_dropped", f"dropped {len(dropped_items)} {key} not found in the page text",
                                 reasoning=", ".join(map(str, dropped_items))[:300], status="warning")
@@ -1878,6 +1863,10 @@ def scrape_endpoint(req: ScrapeRequest):
                 elif not any(summary.lower() in str(c).lower() for c in extraction["curriculums"]):
                     extraction["curriculums"].append(summary)
                 not_copied = keep_quoted_text(extraction, combined_text)
+                sf, pinfo = extraction.get("safety_and_security") or {}, extraction.get("parent_info") or {}
+                passed += (len(sf.get("highlights") or []) + bool(sf.get("policy_summary"))
+                           + sum(sf.get(k) is True for k in SAFETY_YES_NO) + sum(bool(pinfo.get(k)) for k in PARENT_INFO_TEXT))
+                failed += len(not_copied)
                 if not_copied:
                     add_log("unquoted_text_dropped", f"dropped {len(not_copied)} texts not copied word for word from the page",
                             reasoning=" | ".join(not_copied)[:600], status="warning")
@@ -1889,11 +1878,6 @@ def scrape_endpoint(req: ScrapeRequest):
                         status="warning",
                     )
 
-                add_log(
-                    "extract", "extraction complete",
-                    reasoning=extraction.get("confidence_reasoning", ""),
-                    confidence=extraction.get("confidence")
-                )
 
                 # If a policy URL was scraped and extraction didn't specify one, attach direct PDF URL or safety page URL
                 if extraction.get("safety_and_security"):
@@ -1935,7 +1919,6 @@ def scrape_endpoint(req: ScrapeRequest):
                 if later:
                     note = (f"(หน้าเว็บมีค่าเทอมปี {later} ที่ใหม่กว่าปี {extraction.get('fee_academic_year')} ที่ดึงมา "
                             f"เช่นอยู่หลังปุ่มหรือไฟล์ที่อ่านไม่ได้ ตรวจว่าเป็นปีล่าสุดหรือไม่)")
-                    extraction["confidence"] = min(extraction.get("confidence") or 0.5, 0.5)
                     extraction["confidence_reasoning"] = f"{extraction.get('confidence_reasoning') or ''} {note}".strip()
                     add_log("older_fee_year", note, status="warning")
 
@@ -1957,6 +1940,25 @@ def scrape_endpoint(req: ScrapeRequest):
                 ]
                 extraction["tuition_min_thb"] = min(annual_values) if annual_values else None
                 extraction["tuition_max_thb"] = max(annual_values) if annual_values else None
+
+                # Fee rows the page text confirms count as passed; rows read off an image can't be checked
+                fee_rows = sum(1 for g in extraction.get("tuition_by_grade") or [] if g.get("annual_thb") or g.get("semester_thb"))
+                passed += max(fee_rows - len(unchecked), 0)
+                failed += len(made_up)
+                # The fee caps only matter when there are fees: without them the rest of the draft is no less sure
+                limits = [(0.3, "ไม่เจอชื่อโรงเรียนในหน้าที่อ่าน อาจเป็นเว็บของที่อื่น")] if not identity_verified else []
+                if fee_rows and fee_page_discovery in ("fallback_homepage", "no_candidates"):
+                    limits.append((0.4, "ไม่เจอหน้าค่าเทอม ค่าเทอมมาจากหน้าแรก"))
+                if fee_rows and campus_missing:
+                    limits.append((0.4, "เว็บใช้ร่วมหลายวิทยาเขตและไม่มีหน้าของวิทยาเขตนี้ ค่าเทอมอาจเป็นของวิทยาเขตอื่น"))
+                if unchecked:
+                    limits.append((0.6, f"ค่าเทอม {len(unchecked)} แถวอ่านจากรูปหรือไฟล์แนบ ตรวจกับข้อความไม่ได้"))
+                if later:
+                    limits.append((0.5, f"หน้าเว็บมีค่าเทอมปี {later} ที่ใหม่กว่าที่ดึงมา"))
+                extraction["confidence"], factors = score_draft(ai_confidence, passed, failed, limits)
+                extraction["confidence_reasoning"] = " · ".join(factors) + f"\nAI: {extraction.get('confidence_reasoning') or ''}"
+                add_log("extract", "extraction complete", reasoning=extraction["confidence_reasoning"],
+                        confidence=extraction["confidence"])
 
                 result.update({
                     "page_scraped": target_fee_url,

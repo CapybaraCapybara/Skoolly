@@ -59,17 +59,17 @@ import { ConfirmActionModal } from "@/components/admin/ConfirmActionModal";
 import { RejectDraftForm } from "@/components/admin/RejectDraftForm";
 import { VersionApprovalModal } from "@/components/admin/VersionApprovalModal";
 import { ScraperLogsDashboard } from "@/components/admin/ScraperLogsDashboard";
-import { draftChanges, draftWarnings, needsLook, PART_LABELS } from "@/components/admin/draftChanges";
+import { draftChanges, draftConfidence, draftWarnings, needsLook, PART_LABELS } from "@/components/admin/draftChanges";
 import { SchoolChangeHistory } from "@/components/admin/SchoolChangeHistory";
-import { CurriculumReview } from "@/components/admin/CurriculumReview";
-import { review, placeInitials } from "@/components/admin/reviewStyles";
+import { CurriculumConfirmedList, CurriculumConflictCard, useCurriculumReview } from "@/components/admin/CurriculumReview";
+import { confidenceChip, review, placeInitials } from "@/components/admin/reviewStyles";
 
 interface AdminPageProps {
   onBack: () => void;
 }
 
 // Which drafts the review list shows; "new" hides drafts that would change nothing on the site
-type DraftFilter = "new" | "fees" | "check" | "nothing";
+type DraftFilter = "all" | "check" | "fees" | "nothing";
 
 type AdminTab = "dashboard" | "schools" | "review" | "pipeline" | "verify" | "reviews" | "tickets" | "ai-logs" | "audit-log" | "users";
 
@@ -106,11 +106,11 @@ export function AdminPage({
 
   // Version Review & Approvals State
   const [pendingVersions, setPendingVersions] = useState<PendingVersionRecord[]>([]);
-  // Approved schools whose OPEC and website curriculums disagree and no draft can settle; null until counted
-  const [curriculumConflicts, setCurriculumConflicts] = useState<number | null>(null);
+  // Approved schools whose OPEC and website curriculums disagree, and the ones an admin already picked for
+  const curriculum = useCurriculumReview();
   // The review inbox: drafts from school websites, and schools OPEC no longer lists
   const [reviewSection, setReviewSection] = useState<"fees" | "opec">("fees");
-  const [draftFilter, setDraftFilter] = useState<DraftFilter>("new");
+  const [draftFilter, setDraftFilter] = useState<DraftFilter>("all");
   const [isPendingLoading, setIsPendingLoading] = useState(false);
   const [reviewingVersion, setReviewingVersion] = useState<PendingVersionRecord | null>(null);
   const [isVersionActionLoading, setIsVersionActionLoading] = useState(false);
@@ -582,18 +582,27 @@ export function AdminPage({
 
   // Open schools OPEC has stopped listing: shown to parents until an admin closes them
   const opecMissing = schools.filter((s) => s.opec_missing_since);
-  const reviewTotal = pendingVersions.length + (curriculumConflicts ?? 0) + opecMissing.length;
-  // Each draft with what approving would change and what to check, worked out once per render
-  const drafts = pendingVersions.map((v) => ({ v, ...draftChanges(v), ...draftWarnings(v) }));
-  const draftFilters: { key: DraftFilter; label: string; items: typeof drafts }[] = [
-    { key: "new", label: "มีข้อมูลใหม่", items: drafts.filter((d) => d.anythingNew) },
+  // Each draft with what approving would change and what to check, worked out once per render;
+  // drafts with nothing new go last
+  const drafts = pendingVersions
+    .map((v) => ({ v, ...draftChanges(v), ...draftWarnings(v), confidence: draftConfidence(v) }))
+    .sort((a, b) => Number(b.anythingNew) - Number(a.anythingNew));
+  // A school with a pending draft picks its curriculum in that draft's review window, so it is not listed twice
+  const inDrafts = new Set(drafts.filter((d) => d.v.curriculum_conflict).map((d) => d.v.opec_school_code));
+  const curriculumConflicts = (curriculum.data?.conflicts ?? []).filter((c) => !inDrafts.has(c.school_code));
+  const reviewTotal = pendingVersions.length + curriculumConflicts.length + opecMissing.length;
+  // Curriculum conflicts are things to look at, so they show under "ทั้งหมด" and "ต้องดูก่อน"
+  const draftFilters: { key: DraftFilter; label: string; items: typeof drafts; withCurriculum?: boolean }[] = [
+    { key: "all", label: "ทั้งหมด", items: drafts, withCurriculum: true },
+    { key: "check", label: "ต้องดูก่อน", items: drafts.filter((d) => needsLook(d.v)), withCurriculum: true },
     { key: "fees", label: "มีค่าเทอม", items: drafts.filter((d) => (d.v.fees ?? []).length > 0) },
-    { key: "check", label: "ต้องดูก่อน", items: drafts.filter((d) => needsLook(d.v)) },
     { key: "nothing", label: "ไม่มีข้อมูลใหม่", items: drafts.filter((d) => !d.anythingNew) },
   ];
-  const shownDrafts = draftFilters.find((f) => f.key === draftFilter)!.items;
+  const shownFilter = draftFilters.find((f) => f.key === draftFilter)!;
+  const shownDrafts = shownFilter.items;
+  const shownConflicts = shownFilter.withCurriculum ? curriculumConflicts : [];
   const reviewSections = [
-    { key: "fees" as const, label: "ข้อมูลจากเว็บโรงเรียน", count: pendingVersions.length + (curriculumConflicts ?? 0) },
+    { key: "fees" as const, label: "ข้อมูลจากเว็บโรงเรียน", count: pendingVersions.length + curriculumConflicts.length },
     { key: "opec" as const, label: "หายจากรายชื่อ OPEC", count: opecMissing.length },
   ];
 
@@ -616,7 +625,7 @@ export function AdminPage({
             loadPendingVersions();
             // open the first section that has something waiting
             setReviewSection(
-              pendingVersions.length || curriculumConflicts || !opecMissing.length ? "fees" : "opec"
+              pendingVersions.length || curriculumConflicts.length || !opecMissing.length ? "fees" : "opec"
             );
           },
         },
@@ -1038,12 +1047,20 @@ export function AdminPage({
                       <p className="text-sm text-warm-charcoal/70">
                         ร่างที่อ่านจากเว็บโรงเรียน เปิดดูแล้วเลือกหมวดที่จะขึ้นหน้าเว็บ
                       </p>
-                      <button type="button" onClick={loadPendingVersions} disabled={isPendingLoading} className={review.toolbarBtn}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          loadPendingVersions();
+                          curriculum.load();
+                        }}
+                        disabled={isPendingLoading}
+                        className={review.toolbarBtn}
+                      >
                         <RefreshCw className={`w-3.5 h-3.5 ${isPendingLoading ? "animate-spin" : ""}`} />
                         <span>รีเฟรช</span>
                       </button>
                     </div>
-                    {pendingVersions.length > 0 && (
+                    {pendingVersions.length + curriculumConflicts.length > 0 && (
                       <div className="flex flex-wrap gap-2">
                         {draftFilters.map((f) => (
                           <button
@@ -1058,7 +1075,7 @@ export function AdminPage({
                           >
                             {f.key === "check" && <AlertTriangle className="w-3.5 h-3.5" />}
                             <span>
-                              {f.label} ({f.items.length})
+                              {f.label} ({f.items.length + (f.withCurriculum ? curriculumConflicts.length : 0)})
                             </span>
                           </button>
                         ))}
@@ -1066,20 +1083,15 @@ export function AdminPage({
                     )}
                   </div>
 
-                  {/* curriculum conflicts left on approved data, where no draft can settle them */}
-                  <CurriculumReview
-                    onShowToast={showToast}
-                    onCountChange={setCurriculumConflicts}
-                    settledInDrafts={drafts.filter((d) => d.v.curriculum_conflict).map((d) => d.v.opec_school_code ?? "")}
-                  />
+                  {curriculum.error && <p className="text-xs text-rose-700">โหลดรายการหลักสูตรไม่สำเร็จ: {curriculum.error}</p>}
 
-                  {/* List / Empty State */}
+                  {/* List / Empty State: curriculum conflicts on approved data first, then the drafts */}
                   {isPendingLoading ? (
                     <div className="bg-warm-cream border border-warm-accent rounded-[2rem] p-16 text-center shadow-xs">
                       <Loader2 className="w-8 h-8 text-amber-600 animate-spin mx-auto mb-3" />
                       <p className="text-xs text-[#78716c]">กำลังโหลด…</p>
                     </div>
-                  ) : pendingVersions.length === 0 ? (
+                  ) : pendingVersions.length + curriculumConflicts.length === 0 ? (
                     <div className={review.empty}>
                       <div className={review.emptyIcon}>
                         <CheckCircle2 className="w-8 h-8" />
@@ -1097,18 +1109,34 @@ export function AdminPage({
                         <span>ไปที่รายชื่อโรงเรียน</span>
                       </button>
                     </div>
-                  ) : shownDrafts.length === 0 ? (
+                  ) : shownDrafts.length + shownConflicts.length === 0 ? (
                     <div className={review.empty}>
                       <h3 className="text-sm font-bold text-warm-charcoal">ไม่มีร่างในกลุ่มนี้</h3>
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 gap-4">
-                      {shownDrafts.map(({ v, lines, anythingNew, checks, notes }) => (
+                      {shownConflicts.map((item) => (
+                        <CurriculumConflictCard
+                          key={item.school_code}
+                          item={item}
+                          labels={curriculum.data?.labels ?? {}}
+                          onShowToast={showToast}
+                          onSaved={curriculum.load}
+                        />
+                      ))}
+                      {shownDrafts.map(({ v, lines, anythingNew, checks, notes, confidence }) => (
                         <div key={v.version_id} className={cn(review.card, review.row, !anythingNew && "opacity-80")}>
                           <div className="min-w-0 space-y-1.5">
-                            <p className={review.meta}>
-                              {v.opec_school_code}
-                              {v.province && <> · {v.province}</>}
+                            <p className={cn(review.meta, "flex flex-wrap items-center gap-2")}>
+                              <span>
+                                {v.opec_school_code}
+                                {v.province && <> · {v.province}</>}
+                              </span>
+                              {confidence && (
+                                <span className={confidenceChip(confidence.pct)} title={confidence.factors.join("\n")}>
+                                  น่าเชื่อถือ {confidence.pct}%{!confidence.measured && " (AI ประเมินเอง)"}
+                                </span>
+                              )}
                             </p>
                             <h3 className={review.title}>
                               {v.name_th}
@@ -1184,6 +1212,13 @@ export function AdminPage({
                       ))}
                     </div>
                   )}
+
+                  <CurriculumConfirmedList
+                    items={curriculum.data?.confirmed ?? []}
+                    labels={curriculum.data?.labels ?? {}}
+                    onShowToast={showToast}
+                    onSaved={curriculum.load}
+                  />
                 </div>
               )}
 
@@ -1287,6 +1322,7 @@ export function AdminPage({
         onCurriculumSaved={(msg) => {
           showToast(msg);
           loadPendingVersions();
+          curriculum.load();
         }}
         isActionLoading={isVersionActionLoading}
       />

@@ -7,8 +7,10 @@ import { PARENT_INFO_GROUPS, parentInfoRows, type ParentInfoGroup } from "@/lib/
 import { baht, formatBackendTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { SAFETY_LABELS } from "@/components/admin/VersionCompare";
+import { confidenceChip } from "@/components/admin/reviewStyles";
 import {
   draftChanges,
+  draftConfidence,
   extraRows,
   facilityDiff,
   frequencyLabel,
@@ -145,6 +147,7 @@ export function VersionApprovalModal({
   const isOpen = (p: ApprovalPart) => opened[p] ?? (change(p).kind !== "none" || (p === "info" && !!version.curriculum_conflict));
   const takenCount = PARTS.length - turnedDown.length;
 
+  const confidence = draftConfidence(version);
   const submitted = formatBackendTime(version.submitted_at, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
   const liveSince = formatBackendTime(version.previous_submitted_at ?? version.current_pub_data_updated_at);
 
@@ -439,6 +442,12 @@ export function VersionApprovalModal({
               อ่านจากเว็บเมื่อ {submitted ?? "—"}
               {liveSince && <> · เทียบกับข้อมูลที่ขึ้นอยู่ ({liveSince})</>}
             </p>
+            {confidence && (
+              <p className="mt-1 text-xs text-[#78716c]" title={version.confidence_reasoning ?? undefined}>
+                <span className={confidenceChip(confidence.pct)}>น่าเชื่อถือ {confidence.pct}%</span>{" "}
+                {confidence.factors.join(" · ")}
+              </p>
+            )}
           </div>
           <div className="flex shrink-0 items-center gap-1">
             {version.scraped_page_url && (

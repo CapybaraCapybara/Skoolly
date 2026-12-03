@@ -1,3 +1,5 @@
+import { cn } from "@/lib/utils";
+
 // One look for every section of the admin "รอตรวจ" page, taken from the fee-draft cards
 export const review = {
   card: "bg-warm-cream border border-warm-accent hover:border-amber-400/60 rounded-[2rem] p-5 sm:p-6 shadow-xs transition-all",
@@ -5,7 +7,6 @@ export const review = {
   monogram:
     "w-12 h-12 rounded-2xl bg-warm-cream border border-warm-accent flex items-center justify-center shrink-0 text-warm-bronze font-bold text-sm",
   chipAmber: "px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 text-[11px] font-bold",
-  chipGreen: "px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200",
   meta: "text-xs text-[#78716c]",
   title: "text-base font-bold text-warm-charcoal",
   details: "flex flex-wrap items-center gap-3 pt-1 text-xs text-[#57534e]",
@@ -27,6 +28,13 @@ export const review = {
   emptyIcon:
     "w-14 h-14 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center mx-auto",
 };
+
+/** The draft-confidence chip: green from 80%, amber from 50%, red below */
+export const confidenceChip = (pct: number) =>
+  cn(
+    "rounded-full px-2 py-0.5 text-[11px] font-bold",
+    pct >= 80 ? "bg-emerald-50 text-emerald-800" : pct >= 50 ? "bg-amber-100 text-amber-800" : "bg-rose-50 text-rose-700"
+  );
 
 /** Province initials for the card's square, as the fee-draft cards show */
 export const placeInitials = (province?: string | null) => (province ? province.substring(0, 2) : "รร");

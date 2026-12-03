@@ -143,14 +143,30 @@ export function draftWarnings(v: PendingVersionRecord): { checks: Warning[]; not
   return { checks, notes };
 }
 
-/** Drafts worth opening before approving: a warning, or tuition or a curriculum the site would lose.
- * A facility dropped or a draft with no fees at all is shown on the card but not singled out. The model's own
- * confidence score is left out: every amount is now checked against the page text instead. */
+/** The draft's confidence and what it is made of. Drafts scraped from 3 Dec 2569 carry the scraper's score: the
+ * model's own, lowered by what the checks against the page threw away and capped where the scraper knows it is
+ * unsure, with one reason per factor on the first line. Older drafts have only the model's word for it. */
+export function draftConfidence(v: PendingVersionRecord): { pct: number; factors: string[]; measured: boolean } | null {
+  if (v.confidence_score == null) return null;
+  const first = (v.confidence_reasoning ?? "").split("\n")[0];
+  const measured = first.startsWith("AI ประเมินเอง");
+  return {
+    pct: Math.round(v.confidence_score * 100),
+    factors: measured ? first.split(" · ") : ["AI ประเมินเอง ยังไม่ได้ตรวจกับหน้าเว็บ (ร่างก่อน 3 ธ.ค. 2569)"],
+    measured,
+  };
+}
+
+/** Drafts worth opening before approving: a warning, tuition or a curriculum the site would lose, or a measured
+ * confidence under 50%. A facility dropped or a draft with no fees at all is shown on the card but not singled
+ * out. Older drafts' scores are the model's word only and were capped at 40% just for having no fees, so not used. */
 export function needsLook(v: PendingVersionRecord): boolean {
   const hasFees = (v.fees ?? []).length > 0;
+  const confidence = draftConfidence(v);
   return draftWarnings(v).checks.length > 0
     || (!hasFees && (v.previous_fees ?? []).length > 0)
-    || (v.removed_curriculums?.length ?? 0) > 0;
+    || (v.removed_curriculums?.length ?? 0) > 0
+    || Boolean(confidence?.measured && confidence.pct < 50);
 }
 
 /** What the site would show differently if this draft were approved, one line per approval part */
