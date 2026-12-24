@@ -3,7 +3,6 @@ import { Navbar, type NavKey } from "@/components/layout/Navbar";
 import { HomePage } from "@/pages/HomePage";
 import { AuthModal } from "@/components/layout/AuthModal";
 import { CompareBar } from "@/components/schools/CompareBar";
-import { CompareModal } from "@/components/schools/CompareModal";
 import { CompareLimitModal } from "@/components/schools/CompareLimitModal";
 import { getSchools } from "@/api/schoolsApi";
 import { MAX_COMPARE } from "@/constants";
@@ -16,6 +15,7 @@ const AdminPage = lazy(() =>
 const SchoolDetailPage = lazy(() => import("@/pages/SchoolDetailPage").then((m) => ({ default: m.SchoolDetailPage })));
 const CostCalculatorPage = lazy(() => import("@/pages/CostCalculatorPage").then((m) => ({ default: m.CostCalculatorPage })));
 const FavoritesPage = lazy(() => import("@/pages/FavoritesPage").then((m) => ({ default: m.FavoritesPage })));
+const ComparePage = lazy(() => import("@/pages/ComparePage").then((m) => ({ default: m.ComparePage })));
 const LoginPage = lazy(() => import("@/pages/LoginPage").then((m) => ({ default: m.LoginPage })));
 const ForumPage = lazy(() => import("@/pages/ForumPage").then((m) => ({ default: m.ForumPage })));
 
@@ -40,6 +40,7 @@ function parseHashView(): View {
     if (!isNaN(schoolId)) return { type: "calculator", schoolId };
   }
   if (hash === "favorites" || hash === "saved") return "favorites";
+  if (hash === "compare" || hash.startsWith("compare/")) return "compare";
   if (hash === "login" || hash === "signin" || hash === "signup") return "login";
   if (hash.startsWith("school/")) {
     const id = parseInt(hash.replace("school/", ""), 10);
@@ -48,21 +49,30 @@ function parseHashView(): View {
   return "home";
 }
 
+/** Schools in a #compare/<id>,<id> link; null when the hash names none */
+function parseCompareIds(): number[] | null {
+  const list = window.location.hash.match(/^#\/?compare\/([\d,]+)$/)?.[1];
+  if (!list) return null;
+  return [...new Set(list.split(",").filter(Boolean).map(Number))].slice(0, MAX_COMPARE);
+}
+
 export default function App() {
   const [view, setView] = useState<View>(() => parseHashView());
-  const [compareIds, setCompareIds] = useState<number[]>([]);
+  const [compareIds, setCompareIds] = useState<number[]>(() => parseCompareIds() ?? []);
+  const [missingCompare, setMissingCompare] = useState(0);
   // In-memory state for favorites (ready to sync with user_data.favorites in DB once logged in)
   const [favorites, setFavorites] = useState<Set<number>>(new Set());
   const [authModal, setAuthModal] = useState<string | null>(null);
   const [schools, setSchools] = useState<School[]>([]);
   const [schoolsState, setSchoolsState] = useState<"loading" | "ready" | "error">("loading");
-  const [compareModalOpen, setCompareModalOpen] = useState(false);
   const [replaceLimitSchool, setReplaceLimitSchool] = useState<School | null>(null);
 
   // ── Sync with browser URL hash ──────────────────────────────────────────
   useEffect(() => {
     const onHashChange = () => {
       setView(parseHashView());
+      const ids = parseCompareIds();
+      if (ids) setCompareIds(ids);
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
@@ -86,6 +96,19 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view]);
 
+  // The compare page's address always names its schools, so a refresh or a copied link opens the same table
+  useEffect(() => {
+    if (view === "compare") window.history.replaceState(null, "", `#compare${compareIds.length ? `/${compareIds.join(",")}` : ""}`);
+  }, [view, compareIds]);
+  // Schools a link names that are closed or unknown are dropped, and the page says so
+  useEffect(() => {
+    if (schoolsState !== "ready") return;
+    const known = compareIds.filter((id) => schools.some((s) => s.id === id));
+    if (known.length === compareIds.length) return;
+    setMissingCompare(compareIds.length - known.length);
+    setCompareIds(known);
+  }, [schoolsState, schools, compareIds]);
+
   const goHome = useCallback(() => {
     setView("home");
     if (window.location.hash) {
@@ -97,6 +120,14 @@ export default function App() {
   const goFavorites = useCallback(() => {
     setView("favorites");
     window.location.hash = "favorites";
+    window.scrollTo(0, 0);
+  }, []);
+
+  const goCompare = useCallback((ids: number[]) => {
+    setMissingCompare(0);
+    setCompareIds(ids);
+    setView("compare");
+    window.location.hash = ids.length ? `compare/${ids.join(",")}` : "compare";
     window.scrollTo(0, 0);
   }, []);
 
@@ -179,8 +210,8 @@ export default function App() {
         ? "calculator"
         : view === "forum"
           ? "community"
-          : view === "favorites"
-            ? "favorites"
+          : view === "favorites" || view === "compare"
+            ? view
             : null;
 
   const navBar = (
@@ -190,7 +221,7 @@ export default function App() {
       compareCount={compareIds.length}
       favoritesCount={favorites.size}
       onFavorites={goFavorites}
-      onCompare={() => setCompareModalOpen(true)}
+      onCompare={() => goCompare(compareIds)}
       onCalculator={() => goCalculator()}
       onForum={goForum}
       onHome={goHome}
@@ -222,6 +253,8 @@ export default function App() {
         onBack={goHome}
         onForum={goForum}
         onOpenCalculator={() => goCalculator(school.id)}
+        isCompared={compareIds.includes(school.id)}
+        onToggleCompare={() => toggleCompare(school.id)}
       />
     ) : (
       // No fallback to another school: an unknown id or a failed load says so
@@ -238,6 +271,19 @@ export default function App() {
         )}
       </div>
     );
+  } else if (view === "compare") {
+    pageContent = (
+      <ComparePage
+        compareIds={compareIds}
+        schools={schools}
+        loadState={schoolsState}
+        missingCount={missingCompare}
+        onToggle={toggleCompare}
+        onHome={goHome}
+        onSchoolClick={goSchool}
+        onOpenCalculator={goCalculator}
+      />
+    );
   } else if (view === "favorites") {
     pageContent = (
       <FavoritesPage
@@ -248,12 +294,7 @@ export default function App() {
         onToggleCompare={toggleCompare}
         onSchoolClick={goSchool}
         onOpenCalculator={goCalculator}
-        onOpenCompare={(ids) => {
-          if (ids && ids.length > 0) {
-            setCompareIds(ids.slice(0, 3));
-          }
-          setCompareModalOpen(true);
-        }}
+        onOpenCompare={(ids) => goCompare(ids?.length ? ids.slice(0, MAX_COMPARE) : compareIds)}
         onExplore={goHome}
         onClearAllFavorites={clearAllFavorites}
       />
@@ -288,23 +329,7 @@ export default function App() {
           schools={schools}
           onRemove={(id) => setCompareIds((p) => p.filter((x) => x !== id))}
           onClear={() => setCompareIds([])}
-          onCompareClick={() => setCompareModalOpen(true)}
-        />
-      )}
-
-      {/* ── SIDE-BY-SIDE COMPARE MODAL (GUEST & USER) ─────────────────────── */}
-      {compareModalOpen && (
-        <CompareModal
-          compareIds={compareIds}
-          schools={schools}
-          onClose={() => setCompareModalOpen(false)}
-          onRemove={(id) => setCompareIds((p) => p.filter((x) => x !== id))}
-          onSchoolClick={goSchool}
-          onOpenCalculator={(schoolId) => {
-            setCompareModalOpen(false);
-            goCalculator(schoolId);
-          }}
-          onSaveComparison={() => showAuth("บันทึกการเปรียบเทียบได้เมื่อเข้าสู่ระบบ")}
+          onCompareClick={() => goCompare(compareIds)}
         />
       )}
 

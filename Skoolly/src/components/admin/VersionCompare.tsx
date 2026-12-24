@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { getVersionCompare } from "@/api/adminApi";
+import { FREQUENCY_LABELS } from "@/lib/labels";
 import type { VersionCompare as Compare, VersionDetail } from "@/types/admin";
 import { baht } from "@/lib/format";
 
@@ -10,15 +11,6 @@ export const SAFETY_LABELS: Record<string, string> = {
   child_safeguarding_policy: "นโยบายคุ้มครองเด็ก",
   air_quality_pm25_protocol: "มาตรการฝุ่น PM2.5",
   visitor_access_control: "ระบบคัดกรองผู้มาติดต่อ",
-};
-
-export const FREQUENCY_LABELS: Record<string, string> = {
-  once: "ครั้งเดียว",
-  per_year: "ต่อปี",
-  per_semester: "ต่อภาค",
-  per_term: "ต่อเทอม",
-  per_month: "ต่อเดือน",
-  conditional: "ตามเงื่อนไข",
 };
 
 const SCHOOL_LABELS: Record<string, string> = {

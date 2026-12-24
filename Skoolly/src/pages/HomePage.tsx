@@ -12,21 +12,11 @@ const NearbySchools = lazy(() => import("@/components/schools/NearbySchools").th
 import type { School, Filters, SortKey } from "@/types";
 import { FEE_SLIDER, LEVEL_OPTIONS, SORT_OPTIONS } from "@/constants";
 import { schoolNames } from "@/lib/labels";
+import { loadSavedPin, savePin } from "@/lib/mapPin";
 import { cn } from "@/lib/utils";
 
 const ITEMS_PER_PAGE = 9;
 
-// The map's pin survives a refresh in this browser only; a bad or blocked entry just means no pin
-const PIN_KEY = "skoolly.mapPin";
-function loadSavedPin(): Pin | null {
-  try {
-    const p = JSON.parse(localStorage.getItem(PIN_KEY) ?? "null");
-    const ok = p && Number.isFinite(p.point?.lat) && Number.isFinite(p.point?.lng) && (p.source === "device" || p.source === "pin");
-    return ok ? { point: { lat: p.point.lat, lng: p.point.lng }, source: p.source, accuracyM: p.accuracyM ?? null } : null;
-  } catch {
-    return null;
-  }
-}
 // Filters, order and page survive opening a school and coming back (this tab only)
 const BROWSE_KEY = "skoolly.browse";
 type Browse = { filters: Filters; sortBy: SortKey; page: number };
@@ -38,15 +28,6 @@ function loadBrowse(): Browse | null {
     return { filters: { ...DEFAULT_FILTERS, ...b.filters }, sortBy: b.sortBy ?? "name-th", page: Number(b.page) || 1 };
   } catch {
     return null;
-  }
-}
-
-function savePin(pin: Pin | null) {
-  try {
-    if (pin) localStorage.setItem(PIN_KEY, JSON.stringify(pin));
-    else localStorage.removeItem(PIN_KEY);
-  } catch {
-    // storage blocked (private window): the pin just won't come back after a refresh
   }
 }
 

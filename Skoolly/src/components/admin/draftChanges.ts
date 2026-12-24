@@ -1,7 +1,7 @@
 import type { ApprovalPart } from "@/api/adminApi";
 import type { PendingVersionRecord, VersionExtraFeeItem, VersionSafetyData } from "@/types/admin";
 import { baht } from "@/lib/format";
-import { FREQUENCY_LABELS } from "@/components/admin/VersionCompare";
+import { FREQUENCY_LABELS } from "@/lib/labels";
 
 export const SAFETY_KEYS: (keyof VersionSafetyData)[] = [
   "security_guards",

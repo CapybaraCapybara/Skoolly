@@ -5,7 +5,7 @@ import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import { Calculator, Menu, Heart, GitCompare, LogOut, MessageSquare, House } from 'lucide-react';
 import { BrandLogo, HeaderShell, NAV_PILL_CLASS } from '@/components/layout/HeaderShell';
 
-export type NavKey = 'home' | 'calculator' | 'community' | 'favorites';
+export type NavKey = 'home' | 'calculator' | 'community' | 'favorites' | 'compare';
 
 interface NavbarProps {
   /** Page the user is on, highlighted in the bar */
@@ -82,7 +82,7 @@ export function Navbar({
   const signedInWith = sessionMethod(session?.access_token) === 'oauth' ? 'Google' : 'อีเมลและรหัสผ่าน';
 
   // In the order parents use the site: find schools, save them, compare, work out the cost, ask others
-  const links: { key: NavKey | 'compare'; label: string; icon: typeof House; onClick?: () => void; count?: number; countColor?: string }[] = [
+  const links: { key: NavKey; label: string; icon: typeof House; onClick?: () => void; count?: number; countColor?: string }[] = [
     { key: 'home', label: 'หน้าแรก', icon: House, onClick: onHome },
     { key: 'favorites', label: 'รายการโปรด', icon: Heart, onClick: onFavorites, count: favoritesCount, countColor: 'bg-rose-500' },
     { key: 'compare', label: 'เปรียบเทียบ', icon: GitCompare, onClick: onCompare, count: compareCount, countColor: 'bg-warm-bronze' },

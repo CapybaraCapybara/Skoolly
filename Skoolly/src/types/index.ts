@@ -5,6 +5,7 @@ export type View =
   | "calculator"
   | "admin"
   | "favorites"
+  | "compare"
   | "login"
   | { type: "school"; id: number }
   | { type: "calculator"; schoolId?: number };

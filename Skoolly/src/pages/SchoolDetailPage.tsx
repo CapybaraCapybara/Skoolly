@@ -5,7 +5,7 @@ import {
   DATA_SOURCE_PARTS,
   formatThaiDate,
   getSchoolSources,
-  type SchoolSafetyDetail,
+  SAFETY_ITEMS,
   type SchoolSources,
 } from "@/api/sourcesApi";
 import { SchoolMonogram } from "@/components/schools/SchoolMonogram";
@@ -25,7 +25,7 @@ import {
   groupByKind,
   programCategoryLabel,
 } from "@/lib/highlights";
-import { Check, ExternalLink } from "lucide-react";
+import { Check, ExternalLink, GitCompare } from "lucide-react";
 
 // ─── Tab list ────────────────────────────────────────────────────────────────
 const TABS = ["Overview", "Fees", "Forum"];
@@ -41,6 +41,8 @@ interface SchoolDetailPageProps {
   onBack: () => void;
   onForum: () => void;
   onOpenCalculator?: () => void;
+  isCompared: boolean;
+  onToggleCompare: () => void;
 }
 
 // ─── Format date helper ───────────────────────────────────────────────────────
@@ -62,15 +64,6 @@ const hostOf = (url?: string | null) => {
 // shortcut: the published highlights and policy summaries were written by the AI, not copied from the school's site;
 // turn this back on after the full re-scrape replaces them with copied text (roadmap item 7).
 const SHOW_SAFETY_TEXT = false;
-
-const SAFETY_ITEMS: { key: keyof Omit<SchoolSafetyDetail, "highlights" | "policy_summary" | "policy_url">; label: string }[] = [
-  { key: "child_safeguarding_policy", label: "นโยบายคุ้มครองเด็ก" },
-  { key: "security_guards", label: "เจ้าหน้าที่รักษาความปลอดภัย" },
-  { key: "cctv_monitoring", label: "กล้องวงจรปิด" },
-  { key: "visitor_access_control", label: "ควบคุมการเข้าออกของผู้มาติดต่อ" },
-  { key: "nurse_medical_clinic", label: "ห้องพยาบาลและพยาบาล" },
-  { key: "air_quality_pm25_protocol", label: "มาตรการรับมือฝุ่น PM2.5" },
-];
 
 /** A topic read off the school's website (learning, school life, admission); hidden when the site says nothing on it */
 function WebInfoCard({ group, info, date }: { group: ParentInfoGroup; info?: ParentInfo | null; date: string | null }) {
@@ -95,7 +88,7 @@ function WebInfoCard({ group, info, date }: { group: ParentInfoGroup; info?: Par
 }
 
 // ─── Page ────────────────────────────────────────────────────────────────────
-export function SchoolDetailPage({ school, onBack, onForum, onOpenCalculator }: SchoolDetailPageProps) {
+export function SchoolDetailPage({ school, onBack, onForum, onOpenCalculator, isCompared, onToggleCompare }: SchoolDetailPageProps) {
   const [tab, setTab] = useState("Overview");
   const [detail, setDetail] = useState<SchoolDetail | null>(null);
   const [detailMissing, setDetailMissing] = useState(false);
@@ -250,6 +243,14 @@ export function SchoolDetailPage({ school, onBack, onForum, onOpenCalculator }: 
               <span>·</span>
               <span>หลักสูตร {curriculumLabel(school.curriculum)}</span>
             </div>
+            <button
+              onClick={onToggleCompare}
+              aria-pressed={isCompared}
+              className="mt-4 inline-flex cursor-pointer items-center gap-2 rounded-full border border-white/20 bg-white/15 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-white/25"
+            >
+              {isCompared ? <Check className="size-4" /> : <GitCompare className="size-4" />}
+              {isCompared ? "เลือกเปรียบเทียบแล้ว" : "เพิ่มเข้าเปรียบเทียบ"}
+            </button>
           </div>
         </div>
       </div>

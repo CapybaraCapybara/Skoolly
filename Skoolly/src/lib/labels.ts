@@ -51,6 +51,16 @@ export function parentInfoRows(info: ParentInfo | null | undefined, group: Paren
   return PARENT_INFO_GROUPS[group].fields.map(([key, label]) => ({ label, text: text(info?.[key]) })).filter((r) => r.text);
 }
 
+/** school_data.fee_frequency; "unknown" has no label */
+export const FREQUENCY_LABELS: Record<string, string> = {
+  once: "ครั้งเดียว",
+  per_year: "ต่อปี",
+  per_semester: "ต่อภาค",
+  per_term: "ต่อเทอม",
+  per_month: "ต่อเดือน",
+  conditional: "ตามเงื่อนไข",
+};
+
 export const curriculumLabel = (value: string) => CURRICULUM_TH[value] ?? value;
 export const languageLabel = (value: string) => LANGUAGE_TH[value] ?? value;
 export const badgeLabel = (value: string) => BADGE_TH[value] ?? value;

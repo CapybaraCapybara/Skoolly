@@ -3,7 +3,8 @@ import { CircleDollarSign, ExternalLink, Receipt, ShieldCheck, Sparkles, Buildin
 import { getPublishedDetail } from "@/api/adminApi";
 import type { PublishedDetail } from "@/types/admin";
 import { baht, formatBackendTime } from "@/lib/format";
-import { FREQUENCY_LABELS, SAFETY_LABELS } from "@/components/admin/VersionCompare";
+import { SAFETY_LABELS } from "@/components/admin/VersionCompare";
+import { FREQUENCY_LABELS } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 function Card({ icon, title, note, children }: { icon: ReactNode; title: string; note?: ReactNode; children: ReactNode }) {

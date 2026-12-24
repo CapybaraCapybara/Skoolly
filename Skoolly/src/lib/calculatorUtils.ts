@@ -114,6 +114,29 @@ export function getSchoolGrades(school?: ScrapedSchoolData): ScrapedTuitionGrade
   return (school?.tuition_by_grade ?? []).filter((g) => typeof g.annual_thb === "number" && g.annual_thb > 0);
 }
 
+/** Grades to compare schools by. `value` is order_start on the back end's 0-16 scale (grade_years.py), where
+ * 0 and 1 are both เตรียมอนุบาล */
+export const COMPARE_GRADES = Array.from({ length: 16 }, (_, i) => i + 1).map((value) => ({
+  value,
+  label: value === 1 ? "เตรียมอนุบาล" : value <= 4 ? `อ.${value - 1}` : value <= 10 ? `ป.${value - 4}` : `ม.${value - 10}`,
+}));
+
+/** Yearly tuition range of one COMPARE_GRADES grade, or of the whole school (null, or `unmatched` when the
+ * school's grade names couldn't be put on the scale). min/max are null when the school lists no fee for that grade. */
+export function tuitionForGrade(school: ScrapedSchoolData, grade: number | null) {
+  const rows = getSchoolGrades(school);
+  const unmatched = grade !== null && rows.some((g) => g.order_start == null);
+  const byGrade = grade !== null && !unmatched;
+  const picked = byGrade ? rows.filter((g) => Math.max(g.order_start!, 1) === grade) : rows;
+  const amounts = picked.map((g) => g.annual_thb);
+  return {
+    min: amounts.length ? Math.min(...amounts) : null,
+    max: amounts.length ? Math.max(...amounts) : null,
+    labels: byGrade ? picked.map((g) => g.grade_level) : [],
+    unmatched,
+  };
+}
+
 // "enrol" covers Enrolment/Enrollment; re-enrolment is charged again each year, so it isn't an entrance fee
 const ENTRANCE_FEE_RE = /entrance|registration|admission|guaranteed|enrol/i;
 const RE_ENROL_RE = /re-?\s?(enrol|registration)/i;

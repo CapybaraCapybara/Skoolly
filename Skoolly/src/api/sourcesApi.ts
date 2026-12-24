@@ -21,6 +21,16 @@ export interface SchoolSafetyDetail {
   policy_url: string | null;
 }
 
+/** The safety items the public pages show, in display order */
+export const SAFETY_ITEMS: { key: keyof Omit<SchoolSafetyDetail, "highlights" | "policy_summary" | "policy_url">; label: string }[] = [
+  { key: "child_safeguarding_policy", label: "นโยบายคุ้มครองเด็ก" },
+  { key: "security_guards", label: "เจ้าหน้าที่รักษาความปลอดภัย" },
+  { key: "cctv_monitoring", label: "กล้องวงจรปิด" },
+  { key: "visitor_access_control", label: "ควบคุมการเข้าออกของผู้มาติดต่อ" },
+  { key: "nurse_medical_clinic", label: "ห้องพยาบาลและพยาบาล" },
+  { key: "air_quality_pm25_protocol", label: "มาตรการรับมือฝุ่น PM2.5" },
+];
+
 export interface SignatureProgram {
   name: string;
   /** One of ProgramCategory in lib/highlights.ts */
