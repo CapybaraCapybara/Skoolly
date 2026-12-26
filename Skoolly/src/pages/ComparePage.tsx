@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Combobox } from "@base-ui/react/combobox";
-import { Calculator, Check, ChevronRight, ExternalLink, Search, X } from "lucide-react";
+import { Calculator, Check, ChevronRight, Download, ExternalLink, Search, Share2, X } from "lucide-react";
 import { getPublishedFees } from "@/api/feesApi";
 import { getSchoolDetail } from "@/api/schoolsApi";
 import { formatThaiDate, getSchoolSources, SAFETY_ITEMS, type SchoolSources } from "@/api/sourcesApi";
@@ -15,7 +15,8 @@ import {
   type FeePick,
   type ScrapedSchoolData,
 } from "@/lib/calculatorUtils";
-import { baht, feeYearText } from "@/lib/format";
+import { elementToPng } from "@/lib/elementImage";
+import { baht, feeYearText, formatBackendTime } from "@/lib/format";
 import { distanceKm } from "@/lib/geo";
 import { explainAccreditations, programCategoryLabel } from "@/lib/highlights";
 import {
@@ -27,6 +28,7 @@ import {
   type ParentInfoGroup,
 } from "@/lib/labels";
 import { loadSavedPin } from "@/lib/mapPin";
+import { copyLink, saveImage } from "@/lib/share";
 import type { School, SchoolDetail } from "@/types";
 
 type Load<T> = { state: "loading" | "error" } | { state: "ready"; data: T };
@@ -145,6 +147,41 @@ function buildGroups(grade: number | null): { title: string; rows: Row[] }[] {
     }));
   return [
     {
+      title: PARENT_INFO_GROUPS.basics.title,
+      rows: [
+        {
+          label: "หลักสูตร",
+          // "IB" is enough here: the full name is too long for a phone's column
+          cell: ({ school: s }) =>
+            s.curricula?.length
+              ? s.curricula.map((c) => c.replace(" (International Baccalaureate)", "")).join(", ")
+              : curriculumLabel(s.curriculum),
+        },
+        { label: "ระดับชั้น", cell: (c) => c.school.grades },
+        { label: "ที่ตั้ง", cell: (c) => c.school.location },
+        {
+          label: "ระยะทางจากหมุดของคุณ",
+          cell: ({ school: s }) =>
+            pin && s.coords ? (
+              <>
+                {s.coords.precision === "Approximate" && "ประมาณ "}
+                {distanceKm(pin.point, s.coords).toFixed(1)} กม.
+                <p className={note}>วัดเป็นเส้นตรง</p>
+              </>
+            ) : null,
+        },
+        { label: "ปีที่ก่อตั้ง", cell: (c) => (c.detail?.founded.startsWith("พ.ศ.") ? c.detail.founded : null) },
+        { label: "จำนวนนักเรียน", cell: (c) => (c.school.studentCount ? `${baht(c.school.studentCount)} คน` : null) },
+        { label: "จำนวนครู", cell: (c) => (c.school.teacherCount ? `${baht(c.school.teacherCount)} คน` : null) },
+        {
+          label: "นักเรียนต่อครู 1 คน",
+          cell: (c) => (c.detail?.studentTeacherRatio ? `${Number(c.detail.studentTeacherRatio)} คน` : null),
+        },
+        // Only a yes is known: the column is false for schools nobody has checked
+        { label: "หอพัก", cell: (c) => (c.school.isBoarding ? "มี" : null) },
+      ],
+    },
+    {
       title: "ค่าใช้จ่าย",
       rows: [
         { label: TUITION_ROW, from: "fees", cell: (c) => tuitionCell(c, grade) },
@@ -156,13 +193,8 @@ function buildGroups(grade: number | null): { title: string; rows: Row[] }[] {
       ],
     },
     {
-      title: "การเรียน",
+      title: "การเรียนและการรับรอง",
       rows: [
-        {
-          label: "หลักสูตร",
-          cell: ({ school: s }) => (s.curricula?.length ? s.curricula.join(", ") : curriculumLabel(s.curriculum)),
-        },
-        { label: "ระดับชั้น", cell: (c) => c.school.grades },
         ...parentRows("basics"),
         ...parentRows("learning"),
         {
@@ -189,6 +221,7 @@ function buildGroups(grade: number | null): { title: string; rows: Row[] }[] {
               .map((a) => (a.candidate ? `${a.label} (อยู่ระหว่างขอรับรอง)` : a.label))
               .join(", ") || null,
         },
+        { label: "สมาชิก ISAT", cell: (c) => (c.school.isIsatMember ? "เป็นสมาชิก" : "ไม่ได้เป็นสมาชิก") },
       ],
     },
     {
@@ -199,33 +232,6 @@ function buildGroups(grade: number | null): { title: string; rows: Row[] }[] {
       ],
     },
     { title: PARENT_INFO_GROUPS.admission.title, rows: parentRows("admission") },
-    {
-      title: "ข้อมูลโรงเรียน",
-      rows: [
-        { label: "ที่ตั้ง", cell: (c) => c.school.location },
-        {
-          label: "ระยะทางจากหมุดของคุณ",
-          cell: ({ school: s }) =>
-            pin && s.coords ? (
-              <>
-                {s.coords.precision === "Approximate" && "ประมาณ "}
-                {distanceKm(pin.point, s.coords).toFixed(1)} กม.
-                <p className={note}>วัดเป็นเส้นตรง</p>
-              </>
-            ) : null,
-        },
-        { label: "จำนวนนักเรียน", cell: (c) => (c.school.studentCount ? `${baht(c.school.studentCount)} คน` : null) },
-        { label: "จำนวนครู", cell: (c) => (c.school.teacherCount ? `${baht(c.school.teacherCount)} คน` : null) },
-        {
-          label: "นักเรียนต่อครู 1 คน",
-          cell: (c) => (c.detail?.studentTeacherRatio ? `${Number(c.detail.studentTeacherRatio)} คน` : null),
-        },
-        { label: "สมาชิก ISAT", cell: (c) => (c.school.isIsatMember ? "เป็นสมาชิก" : "ไม่ได้เป็นสมาชิก") },
-        // Only a yes is known: the column is false for schools nobody has checked
-        { label: "หอพัก", cell: (c) => (c.school.isBoarding ? "มี" : null) },
-        { label: "ปีที่ก่อตั้ง", cell: (c) => (c.detail?.founded.startsWith("พ.ศ.") ? c.detail.founded : null) },
-      ],
-    },
     {
       title: "ความปลอดภัย",
       rows: SAFETY_ITEMS.map(({ key, label }): Row => ({
@@ -255,9 +261,10 @@ function buildGroups(grade: number | null): { title: string; rows: Row[] }[] {
                 href={c.detail.website}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 font-semibold text-warm-bronze hover:underline"
+                className="break-all font-semibold text-warm-bronze hover:underline"
               >
-                เปิดเว็บไซต์ <ExternalLink className="size-3.5" aria-hidden />
+                {c.detail.website.replace(/^https?:\/\/(www\.)?/i, "").split("/")[0]}{" "}
+                <ExternalLink className="inline size-3.5" aria-hidden />
               </a>
             ) : null,
         },
@@ -313,6 +320,9 @@ function SchoolPicker({ schools, onAdd }: { schools: School[]; onAdd: (id: numbe
 
 interface ComparePageProps {
   compareIds: number[];
+  /** COMPARE_GRADES value the tuition row shows; null = every grade */
+  grade: number | null;
+  onGradeChange: (grade: number | null) => void;
   schools: School[];
   loadState: "loading" | "ready" | "error";
   /** Schools in the link that are no longer listed */
@@ -325,6 +335,8 @@ interface ComparePageProps {
 
 export function ComparePage({
   compareIds,
+  grade,
+  onGradeChange,
   schools,
   loadState,
   missingCount,
@@ -333,12 +345,14 @@ export function ComparePage({
   onSchoolClick,
   onOpenCalculator,
 }: ComparePageProps) {
-  const [grade, setGrade] = useState<number | null>(null);
   const [fees, setFees] = useState<Load<ScrapedSchoolData[]>>({ state: "loading" });
   const [details, setDetails] = useState<Record<number, SchoolDetail | undefined>>({});
   const [web, setWeb] = useState<Record<string, Load<SchoolSources | null>>>({});
   const requested = useRef(new Set<string>());
   const [attempt, setAttempt] = useState(0);
+  const content = useRef<HTMLDivElement>(null);
+  const [copied, setCopied] = useState(false);
+  const [imageState, setImageState] = useState<"idle" | "working" | "error">("idle");
 
   // In the order they were picked, not the list's order
   const selected = compareIds.flatMap((id) => schools.find((s) => s.id === id) ?? []);
@@ -380,6 +394,7 @@ export function ComparePage({
     web: school.schoolCode ? web[school.schoolCode] ?? { state: "loading" } : { state: "ready", data: null },
   }));
 
+  const allReady = columns.every((c) => c.fees.state === "ready" && c.web.state === "ready");
   const failed = columns.some((c) => c.fees.state === "error" || c.web.state === "error");
 
   // A row nobody has data for is left out, once every school has answered
@@ -407,6 +422,27 @@ export function ComparePage({
     />
   );
   const canAdd = selected.length < MAX_COMPARE;
+
+  const shareLink = async () => {
+    // The address bar already names the schools and the grade
+    if (!(await copyLink(location.href))) return;
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2500);
+  };
+  const shareImage = async () => {
+    if (!content.current) return;
+    setImageState("working");
+    try {
+      const png = await elementToPng(content.current, `Skoolly · บันทึกเมื่อ ${formatBackendTime(new Date().toISOString())}`);
+      await saveImage(png, `skoolly-${selected.map((s) => s.initials).join("-")}.png`);
+      setImageState("idle");
+    } catch (e) {
+      console.error("compare image failed", e);
+      setImageState("error");
+    }
+  };
+
+  const toolButton = "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-warm-accent bg-white px-3.5 py-2.5 text-sm font-semibold hover:border-warm-bronze hover:text-warm-bronze disabled:pointer-events-none disabled:opacity-60 max-sm:flex-1";
   // On a phone each row is a flex line: its name on top, the schools side by side below, so all of them fit
   const line = "max-sm:flex max-sm:flex-wrap";
   const labelCell = "text-left text-xs font-semibold text-warm-charcoal/70 max-sm:w-full sm:border-r sm:border-warm-accent/60 sm:bg-warm-cream sm:px-4";
@@ -422,17 +458,33 @@ export function ComparePage({
         </div>
       </div>
 
-      <div className="mx-auto max-w-7xl px-4 pt-8 sm:px-6">
+      <div ref={content} className="mx-auto max-w-7xl px-4 pt-8 sm:px-6">
         <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
           <div>
             <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">เปรียบเทียบโรงเรียน</h1>
-            <p className="mt-2 text-sm text-warm-charcoal/60">เลือกแล้ว {selected.length} จาก {MAX_COMPARE} แห่ง</p>
+            <p data-no-image className="mt-2 text-sm text-warm-charcoal/60">เลือกแล้ว {selected.length} จาก {MAX_COMPARE} แห่ง</p>
           </div>
-          {selected.length > 0 && canAdd && <div className="w-full sm:w-72">{picker}</div>}
+          {selected.length > 0 && (
+            <div data-no-image className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+              <button type="button" onClick={shareLink} className={toolButton}>
+                <Share2 className="size-4" aria-hidden /> <span aria-live="polite">{copied ? "คัดลอกลิงก์แล้ว" : "แชร์ลิงก์"}</span>
+              </button>
+              {/* Waits for every school's data: a picture can't fill in later */}
+              <button type="button" onClick={shareImage} disabled={!allReady || imageState === "working"} className={toolButton}>
+                <Download className="size-4" aria-hidden /> {imageState === "working" ? "กำลังสร้างรูป…" : "บันทึกเป็นรูป"}
+              </button>
+              {canAdd && <div className="w-full sm:w-72">{picker}</div>}
+            </div>
+          )}
         </div>
 
+        {imageState === "error" && (
+          <p data-no-image role="alert" className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+            สร้างรูปไม่สำเร็จ ลองกดอีกครั้ง
+          </p>
+        )}
         {missingCount > 0 && (
-          <p role="status" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          <p data-no-image role="status" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
             มี {missingCount} โรงเรียนที่ไม่อยู่ในระบบแล้ว จึงนำออกจากตาราง
           </p>
         )}
@@ -456,19 +508,19 @@ export function ComparePage({
             </button>
           </div>
         ) : (
-          // No overflow on this box: it would stop the school names from sticking under the menu bar
-          <div className="rounded-2xl border border-warm-accent bg-white">
+          // clip, not hidden or auto: those would stop the school names from sticking under the menu bar
+          <div className="overflow-clip rounded-2xl border border-warm-accent bg-white">
             {/* The roles are spelled out because a flex row stops being a table row to a screen reader */}
             <table role="table" className="w-full table-fixed border-separate border-spacing-0 text-sm max-sm:block">
               <thead role="rowgroup" className="sticky top-20 z-20 max-sm:block">
                 <tr role="row" className={line}>
-                  <td role="cell" className="w-44 rounded-tl-2xl border-b border-r border-warm-accent/60 bg-warm-cream max-sm:hidden" />
+                  <td role="cell" className="w-44 border-b border-r border-warm-accent/60 bg-warm-cream max-sm:hidden" />
                   {columns.map(({ school: s }) => (
                     <th
                       key={s.id}
                       role="columnheader"
                       scope="col"
-                      className={`${schoolCell} border-b border-warm-accent bg-warm-cream py-3 text-left align-top last:rounded-tr-2xl max-sm:first-of-type:rounded-tl-2xl`}
+                      className={`${schoolCell} border-b border-warm-accent bg-warm-cream py-3 text-left align-top`}
                     >
                       <div className="flex items-start gap-3 max-sm:gap-1">
                         {/* One tone for all: the usual two make one school look picked */}
@@ -485,6 +537,7 @@ export function ComparePage({
                           )}
                         </div>
                         <button
+                          data-no-image
                           onClick={() => onToggle(s.id)}
                           aria-label={`เอา ${schoolNames(s).primary} ออก`}
                           title="เอาออก"
@@ -512,7 +565,7 @@ export function ComparePage({
                           <select
                             aria-label="ค่าเทอมของชั้น"
                             value={grade ?? ""}
-                            onChange={(e) => setGrade(e.target.value === "" ? null : Number(e.target.value))}
+                            onChange={(e) => onGradeChange(e.target.value === "" ? null : Number(e.target.value))}
                             className="cursor-pointer rounded-lg border border-warm-accent bg-white px-2 py-2 text-sm font-normal text-warm-charcoal focus:border-warm-bronze focus:outline-none focus:ring-2 focus:ring-warm-bronze/30 max-sm:ml-3 sm:mt-2 sm:block sm:w-full"
                           >
                             <option value="">ทุกระดับชั้น</option>
@@ -537,9 +590,9 @@ export function ComparePage({
                   ))}
                 </tbody>
               ))}
-              <tbody role="rowgroup" className="max-sm:block">
+              <tbody data-no-image role="rowgroup" className="max-sm:block">
                 <tr role="row" className={line}>
-                  <th role="rowheader" scope="row" className={`${labelCell} rounded-bl-2xl max-sm:sr-only sm:py-4`}>ดูต่อ</th>
+                  <th role="rowheader" scope="row" className={`${labelCell} max-sm:sr-only sm:py-4`}>ดูต่อ</th>
                   {columns.map(({ school: s }) => (
                     <td key={s.id} role="cell" className={`${schoolCell} py-4`}>
                       <div className="flex flex-wrap gap-2">

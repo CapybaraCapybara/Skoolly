@@ -6,6 +6,7 @@ import { CompareBar } from "@/components/schools/CompareBar";
 import { CompareLimitModal } from "@/components/schools/CompareLimitModal";
 import { getSchools } from "@/api/schoolsApi";
 import { MAX_COMPARE } from "@/constants";
+import { COMPARE_GRADES } from "@/lib/calculatorUtils";
 import type { School, View } from "@/types";
 
 const AdminPage = lazy(() =>
@@ -49,16 +50,23 @@ function parseHashView(): View {
   return "home";
 }
 
-/** Schools in a #compare/<id>,<id> link; null when the hash names none */
-function parseCompareIds(): number[] | null {
-  const list = window.location.hash.match(/^#\/?compare\/([\d,]+)$/)?.[1];
+/** Schools and tuition grade in a #compare/<id>,<id>?grade=5 link; null when the hash names no school */
+function parseCompareLink(): { ids: number[]; grade: number | null } | null {
+  const [, list, g] = window.location.hash.match(/^#\/?compare\/([\d,]+)(?:\?grade=(\d+))?/) ?? [];
   if (!list) return null;
-  return [...new Set(list.split(",").filter(Boolean).map(Number))].slice(0, MAX_COMPARE);
+  return {
+    ids: [...new Set(list.split(",").filter(Boolean).map(Number))].slice(0, MAX_COMPARE),
+    grade: COMPARE_GRADES.find((o) => o.value === Number(g))?.value ?? null,
+  };
 }
+
+const compareHash = (ids: number[], grade: number | null) =>
+  `#compare${ids.length ? `/${ids.join(",")}${grade ? `?grade=${grade}` : ""}` : ""}`;
 
 export default function App() {
   const [view, setView] = useState<View>(() => parseHashView());
-  const [compareIds, setCompareIds] = useState<number[]>(() => parseCompareIds() ?? []);
+  const [compareIds, setCompareIds] = useState<number[]>(() => parseCompareLink()?.ids ?? []);
+  const [compareGrade, setCompareGrade] = useState<number | null>(() => parseCompareLink()?.grade ?? null);
   const [missingCompare, setMissingCompare] = useState(0);
   // In-memory state for favorites (ready to sync with user_data.favorites in DB once logged in)
   const [favorites, setFavorites] = useState<Set<number>>(new Set());
@@ -71,8 +79,11 @@ export default function App() {
   useEffect(() => {
     const onHashChange = () => {
       setView(parseHashView());
-      const ids = parseCompareIds();
-      if (ids) setCompareIds(ids);
+      const link = parseCompareLink();
+      if (link) {
+        setCompareIds(link.ids);
+        setCompareGrade(link.grade);
+      }
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
@@ -96,10 +107,10 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view]);
 
-  // The compare page's address always names its schools, so a refresh or a copied link opens the same table
+  // The compare page's address always names its schools and grade, so a refresh or a copied link opens the same table
   useEffect(() => {
-    if (view === "compare") window.history.replaceState(null, "", `#compare${compareIds.length ? `/${compareIds.join(",")}` : ""}`);
-  }, [view, compareIds]);
+    if (view === "compare") window.history.replaceState(null, "", compareHash(compareIds, compareGrade));
+  }, [view, compareIds, compareGrade]);
   // Schools a link names that are closed or unknown are dropped, and the page says so
   useEffect(() => {
     if (schoolsState !== "ready") return;
@@ -127,9 +138,9 @@ export default function App() {
     setMissingCompare(0);
     setCompareIds(ids);
     setView("compare");
-    window.location.hash = ids.length ? `compare/${ids.join(",")}` : "compare";
+    window.location.hash = compareHash(ids, compareGrade);
     window.scrollTo(0, 0);
-  }, []);
+  }, [compareGrade]);
 
   const goForum = useCallback(() => {
     setView("forum");
@@ -275,6 +286,8 @@ export default function App() {
     pageContent = (
       <ComparePage
         compareIds={compareIds}
+        grade={compareGrade}
+        onGradeChange={setCompareGrade}
         schools={schools}
         loadState={schoolsState}
         missingCount={missingCompare}

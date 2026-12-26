@@ -35,6 +35,7 @@ import {
   yearsKnown,
   findAdmissionFees,
 } from "@/lib/calculatorUtils";
+import { copyLink } from "@/lib/share";
 
 // School stages on the 0-16 grade scale (order_start, grade_years.py)
 const STAGES: [title: string, first: number, last: number][] = [
@@ -199,12 +200,9 @@ export function CostCalculatorPage({
     const schools = currentSchool ? await getSchools().catch(() => []) : [];
     const id = schools.find((s) => s.schoolCode === currentSchool?.school_code)?.id;
     const url = `${location.origin}${location.pathname}#calculator${id ? `/${id}` : ""}`;
-    try {
-      await navigator.clipboard.writeText(url);
+    if (await copyLink(url)) {
       setCopiedNotification(true);
       setTimeout(() => setCopiedNotification(false), 2500);
-    } catch {
-      window.prompt("คัดลอกลิงก์นี้", url);   // clipboard blocked (permission or plain http)
     }
   };
 
