@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { School } from "@/types";
 import { MAX_COMPARE } from "@/constants";
-import { curriculumLabel, languageLabel, schoolNames } from "@/lib/labels";
+import { curriculumLabel, schoolNames } from "@/lib/labels";
 import { SchoolMonogram } from "@/components/schools/SchoolMonogram";
 import { formatTuition } from "@/lib/format";
 
@@ -107,23 +107,20 @@ export function SchoolCard({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 text-xs flex-wrap">
-          {school.isIsatMember && (
-            <span className="bg-warm-bronze/10 text-warm-bronze border border-warm-bronze/25 px-2 py-0.5 rounded-md font-semibold">
-              สมาชิก ISAT
-            </span>
-          )}
-          {school.isBoarding && (
-            <span className="bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-md font-medium">
-              มีหอพัก
-            </span>
-          )}
-          {school.language && (
-            <span className="bg-white text-warm-charcoal/80 px-2 py-0.5 rounded-md font-medium border border-warm-accent">
-              ภาษา{languageLabel(school.language)}
-            </span>
-          )}
-        </div>
+        {(school.isIsatMember || school.isBoarding) && (
+          <div className="flex items-center gap-1.5 text-xs flex-wrap">
+            {school.isIsatMember && (
+              <span className="bg-warm-bronze/10 text-warm-bronze border border-warm-bronze/25 px-2 py-0.5 rounded-md font-semibold">
+                สมาชิก ISAT
+              </span>
+            )}
+            {school.isBoarding && (
+              <span className="bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-md font-medium">
+                มีหอพัก
+              </span>
+            )}
+          </div>
+        )}
 
         <div className="mt-auto pt-3 flex items-end justify-between border-t border-warm-accent/60">
           <div>

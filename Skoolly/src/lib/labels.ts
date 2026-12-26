@@ -12,12 +12,6 @@ const CURRICULUM_TH: Record<string, string> = {
   "Own Curriculum": "หลักสูตรเฉพาะ",
 };
 
-const LANGUAGE_TH: Record<string, string> = {
-  English: "อังกฤษ",
-  "English / Thai": "อังกฤษ / ไทย",
-  French: "ฝรั่งเศส",
-};
-
 const BADGE_TH: Record<string, string> = {
   "ISAT Member": "สมาชิก ISAT",
   "Boarding School": "โรงเรียนประจำ",
@@ -62,7 +56,6 @@ export const FREQUENCY_LABELS: Record<string, string> = {
 };
 
 export const curriculumLabel = (value: string) => CURRICULUM_TH[value] ?? value;
-export const languageLabel = (value: string) => LANGUAGE_TH[value] ?? value;
 export const badgeLabel = (value: string) => BADGE_TH[value] ?? value;
 
 /** Thai name first, English name as the second line when both exist */

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { AlertTriangle, BookOpen, ChevronDown, CircleDollarSign, ExternalLink, Loader2, ShieldCheck, X } from "lucide-react";
-import type { PendingVersionRecord } from "@/types/admin";
+import type { PendingVersionRecord, VersionFeeItem } from "@/types/admin";
 import { confirmSchoolCurriculums, type ApprovalPart } from "@/api/adminApi";
 import { programCategoryLabel } from "@/lib/highlights";
 import { PARENT_INFO_GROUPS, parentInfoRows, type ParentInfoGroup } from "@/lib/labels";
@@ -13,6 +13,7 @@ import {
   draftConfidence,
   extraRows,
   facilityDiff,
+  feeRows as tuitionRows,
   frequencyLabel,
   PART_LABELS,
   SAFETY_KEYS,
@@ -56,6 +57,15 @@ const th = "pb-1.5 pr-3 text-left text-[11px] font-medium text-[#a8a29e]";
 const td = "py-1.5 pr-3 align-top";
 const dash = <span className="text-[#d6d3d1]">—</span>;
 const money = (n?: number | null) => (n != null ? baht(n) : dash);
+/** Yearly price; the per-term one too when that is all there is, or when the row changed and it may be why */
+const tuition = (f: VersionFeeItem | undefined, change: RowChange) => (
+  <>
+    {(f?.annual_thb != null || f?.semester_thb == null) && money(f?.annual_thb)}
+    {f?.semester_thb != null && (f.annual_thb == null || change === "changed" || change === "priceless") && (
+      <span className="block text-[11px] font-normal">เทอมละ {baht(f.semester_thb)}</span>
+    )}
+  </>
+);
 
 /** A titled block inside a part */
 const Block = ({ title, children }: { title: string; children: ReactNode }) => (
@@ -95,19 +105,8 @@ export function VersionApprovalModal({
   const { lines, anythingNew } = draftChanges(version);
   const change = (p: ApprovalPart) => lines.find((l) => l.part === p)!;
 
-  const fees = version.fees ?? [];
   const prevFees = version.previous_fees ?? [];
-  const prevByGrade = new Map(prevFees.map((f) => [f.grade_label, f.annual_thb]));
-  const feeRows: { grade: string; before?: number | null; after?: number | null; notes?: string | null; change: RowChange }[] = [
-    ...fees.map((f) => {
-      const before = prevByGrade.get(f.grade_label);
-      const ch: RowChange = !prevByGrade.has(f.grade_label) ? "new" : before === f.annual_thb ? "same" : "changed";
-      return { grade: f.grade_label, before, after: f.annual_thb, notes: f.notes, change: ch };
-    }),
-    ...prevFees
-      .filter((p) => !fees.some((f) => f.grade_label === p.grade_label))
-      .map((p) => ({ grade: p.grade_label, before: p.annual_thb, after: null, notes: p.notes, change: "gone" as RowChange })),
-  ];
+  const feeRows = tuitionRows(version);
   const extras = extraRows(version);
   const fac = facilityDiff(version);
   const safety = version.safety ?? null;
@@ -183,10 +182,10 @@ export function VersionApprovalModal({
                   </thead>
                   <tbody>
                     {shownFees.map((r, i) => (
-                      <tr key={`${r.grade}-${i}`} className="border-t border-warm-accent/50" title={r.notes ?? undefined}>
+                      <tr key={`${r.grade}-${i}`} className="border-t border-warm-accent/50" title={(r.after ?? r.before)?.notes ?? undefined}>
                         <td className={cn(td, "text-warm-charcoal")}>{r.grade}</td>
-                        <td className={cn(td, "text-right tabular-nums text-[#a8a29e]")}>{money(r.before)}</td>
-                        <td className={cn(td, "text-right font-semibold tabular-nums text-warm-charcoal")}>{money(r.after)}</td>
+                        <td className={cn(td, "text-right tabular-nums text-[#a8a29e]")}>{tuition(r.before, r.change)}</td>
+                        <td className={cn(td, "text-right font-semibold tabular-nums text-warm-charcoal")}>{tuition(r.after, r.change)}</td>
                         <td className={cn(td, "text-right text-[11px]", ROW_TAG[r.change][1])}>{ROW_TAG[r.change][0]}</td>
                       </tr>
                     ))}

@@ -122,13 +122,6 @@ function formatGrades(record: SupabaseSchoolRecord): string {
   return "ไม่ระบุระดับชั้น";
 }
 
-// OPEC has no language-of-instruction field, so infer it from the curriculum family
-function deriveLanguage(curriculum: string): string {
-  if (curriculum === "Bilingual") return "English / Thai";
-  if (curriculum === "French") return "French";
-  return "English";
-}
-
 function mapCoords(record: SupabaseSchoolRecord): SchoolCoords | undefined {
   const precision = (record.gps_precision || "").trim().toLowerCase();
   if (precision === "none" || record.latitude == null || record.longitude == null) return undefined;
@@ -189,7 +182,6 @@ export function mapSupabaseToDomainSchool(
   const location = formatLocation(record);
   const tuitionStart = record.pub_tuition_min_thb ?? 0;
   const distance = 0; // True distance only; 0 indicates not computed rather than fake mock formula
-  const language = deriveLanguage(curriculum);
   const grades = formatGrades(record);
 
   let badge: string | null = null;
@@ -211,7 +203,6 @@ export function mapSupabaseToDomainSchool(
     levels: record.levels_offered || [],
     tuitionStart,
     distance,
-    language,
     grades,
     initials,
     badge,

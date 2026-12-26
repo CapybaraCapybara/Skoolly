@@ -50,7 +50,7 @@ function show(v: unknown): string {
 }
 
 /** Rows keyed by label; a label listed twice (full day / half day) keeps both, matched in order */
-function keyed<T>(rows: T[], label: (r: T) => string): Map<string, T> {
+export function keyed<T>(rows: T[], label: (r: T) => string): Map<string, T> {
   const seen = new Map<string, number>();
   const out = new Map<string, T>();
   for (const r of rows) {

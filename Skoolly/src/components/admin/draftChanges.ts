@@ -1,5 +1,6 @@
 import type { ApprovalPart } from "@/api/adminApi";
-import type { PendingVersionRecord, VersionExtraFeeItem, VersionSafetyData } from "@/types/admin";
+import type { PendingVersionRecord, VersionExtraFeeItem, VersionFeeItem, VersionSafetyData } from "@/types/admin";
+import { keyed } from "@/components/admin/VersionCompare";
 import { baht } from "@/lib/format";
 import { FREQUENCY_LABELS } from "@/lib/labels";
 
@@ -39,6 +40,31 @@ export interface ExtraRow {
   before?: VersionExtraFeeItem;
   after?: VersionExtraFeeItem;
   change: RowChange;
+}
+
+/** One grade's tuition in the live version and/or the draft */
+export interface FeeRow {
+  grade: string;
+  before?: VersionFeeItem;
+  after?: VersionFeeItem;
+  change: RowChange;
+}
+
+/** The draft's tuition next to the live one: the draft's order, then the grades only the live version has.
+ * The review card and the review window both read this, so they can't disagree on what changed. */
+export function feeRows(v: PendingVersionRecord): FeeRow[] {
+  const before = keyed(v.previous_fees ?? [], (f) => f.grade_label);
+  const after = keyed(v.fees ?? [], (f) => f.grade_label);
+  const change = (b: VersionFeeItem | undefined, a: VersionFeeItem): RowChange => {
+    if (!b) return "new";
+    // school cards and the cost calculator only use the yearly price, so losing it is a loss even with a per-term price left
+    if (a.annual_thb == null && (b.annual_thb != null || (b.semester_thb != null && a.semester_thb == null))) return "priceless";
+    return (a.annual_thb ?? null) === (b.annual_thb ?? null) && (a.semester_thb ?? null) === (b.semester_thb ?? null) ? "same" : "changed";
+  };
+  return [
+    ...[...after].map(([k, a]) => ({ grade: a.grade_label, before: before.get(k), after: a, change: change(before.get(k), a) })),
+    ...[...before].filter(([k]) => !after.has(k)).map(([, b]) => ({ grade: b.grade_label, before: b, change: "gone" as const })),
+  ];
 }
 
 const key = (name: string) => name.trim().toLowerCase();
@@ -107,14 +133,17 @@ export function draftWarnings(v: PendingVersionRecord): { checks: Warning[]; not
   const newer = v.confidence_reasoning?.match(/ค่าเทอมปี (\d{4}) ที่ใหม่กว่าปี (\S+)/);
   if (newer) check("fees", `ค่าเทอมอาจเป็นปีเก่า: ร่างนี้ปี ${newer[2]} แต่เว็บมีปี ${newer[1]}`);
 
-  const before = new Map((v.previous_fees ?? []).map((f) => [f.grade_label, f.annual_thb]));
-  const jumps = (v.fees ?? []).filter((f) => {
-    const b = before.get(f.grade_label);
-    return b && f.annual_thb && Math.abs(f.annual_thb - b) / b > 0.3;
-  });
+  const rows = feeRows(v);
+  const jumps = rows.filter(({ before: b, after: a }) =>
+    b?.annual_thb && a?.annual_thb && Math.abs(a.annual_thb - b.annual_thb) / b.annual_thb > 0.3);
   if (jumps.length) {
     const j = jumps[0];
-    check("fees", `ค่าเทอมเปลี่ยนเกิน 30%: ${j.grade_label} ${baht(before.get(j.grade_label) ?? 0)} → ${baht(j.annual_thb ?? 0)}${jumps.length > 1 ? ` และอีก ${jumps.length - 1} ชั้น` : ""}`);
+    check("fees", `ค่าเทอมเปลี่ยนเกิน 30%: ${j.grade} ${baht(j.before?.annual_thb ?? 0)} → ${baht(j.after?.annual_thb ?? 0)}${jumps.length > 1 ? ` และอีก ${jumps.length - 1} ชั้น` : ""}`);
+  }
+
+  const priceless = rows.filter((r) => r.change === "priceless");
+  if (priceless.length) {
+    check("fees", `ราคาต่อปีจะหาย: ${priceless[0].grade}${priceless.length > 1 ? ` และอีก ${priceless.length - 1} ชั้น` : ""}`);
   }
 
   // scraper_service.UNCHECKED_FEE_NOTE: the amount isn't in the page text, it was read off an image or attachment
@@ -176,22 +205,26 @@ export function draftChanges(v: PendingVersionRecord): { lines: DraftChange[]; a
 
   const annual = fees.map((f) => f.annual_thb).filter((n): n is number => n != null && n > 0);
   const range = annual.length ? ` (${baht(Math.min(...annual))}–${baht(Math.max(...annual))} บาท/ปี)` : "";
-  let tuition: Piece;
-  if (!fees.length && !prev.length) tuition = ["none", "ไม่พบค่าเทอม"];
-  else if (!prev.length) tuition = ["new", `ค่าเทอมใหม่ ${fees.length} ระดับชั้น${range}`];
-  else if (!fees.length) tuition = ["loss", `ค่าเทอม ${prev.length} ระดับชั้นจะหาย`];
-  else {
-    const b = new Map(prev.map((f) => [f.grade_label, f.annual_thb ?? null]));
-    const a = new Map(fees.map((f) => [f.grade_label, f.annual_thb ?? null]));
-    const changed = [...new Set([...b.keys(), ...a.keys()])].filter((g) => b.get(g) !== a.get(g)).length;
-    tuition = changed ? ["new", `ค่าเทอมเปลี่ยน ${changed} ระดับชั้น`] : ["none", "ค่าเทอมเท่าเดิม"];
-  }
+  const count = (c: RowChange, rows: { change: RowChange }[] = ex) => rows.filter((r) => r.change === c).length;
   const ex = extraRows(v);
-  const count = (c: RowChange) => ex.filter((r) => r.change === c).length;
+  let tuition: Piece[];
+  if (!fees.length && !prev.length) tuition = [["none", "ไม่พบค่าเทอม"]];
+  else if (!prev.length) tuition = [["new", `ค่าเทอมใหม่ ${fees.length} ระดับชั้น${range}`]];
+  else if (!fees.length) tuition = [["loss", `ค่าเทอม ${prev.length} ระดับชั้นจะหาย`]];
+  else {
+    const rows = feeRows(v);
+    const [added, changed, gone, priceless] = (["new", "changed", "gone", "priceless"] as const).map((c) => count(c, rows));
+    tuition = rows.every((r) => r.change === "same") ? [["none", "ค่าเทอมเท่าเดิม"]] : [
+      ["new", added ? `ค่าเทอมใหม่ ${added} ระดับชั้น` : ""],
+      ["new", changed ? `ค่าเทอมเปลี่ยน ${changed} ระดับชั้น` : ""],
+      ["loss", gone ? `ค่าเทอม ${gone} ระดับชั้นจะหาย` : ""],
+      ["loss", priceless ? `ราคาต่อปีหาย ${priceless} ระดับชั้น` : ""],
+    ];
+  }
   const fee = line(
     "fees",
     [
-      tuition,
+      ...tuition,
       ["new", count("new") ? `ค่าใช้จ่ายอื่นใหม่ ${count("new")} รายการ` : ""],
       ["new", count("changed") ? `ค่าใช้จ่ายอื่นเปลี่ยน ${count("changed")} รายการ` : ""],
       ["loss", count("gone") ? `ค่าใช้จ่ายอื่นหาย ${count("gone")} รายการ` : ""],

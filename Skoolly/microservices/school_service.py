@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 import requests
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
@@ -97,6 +98,9 @@ async def refuse_other_sites(request: Request, call_next):
     if request.method not in ("GET", "HEAD", "OPTIONS") and origin and not _our_site(origin):
         return JSONResponse(status_code=403, content={"detail": "คำสั่งนี้ต้องมาจากหน้าเว็บ Skoolly"})
     return await call_next(request)
+
+
+app.add_middleware(GZipMiddleware)   # the school list is ~930 KB of JSON, ~100 KB compressed
 
 
 @app.exception_handler(VersionConflict)
@@ -607,6 +611,9 @@ def get_public_school_sources(school_code: str):
         raise HTTPException(status_code=404, detail="ไม่พบโรงเรียนนี้")
     return data
 
+# In the list for the admin page only: people's names, and a block the public site reads per school instead
+ADMIN_ONLY_FIELDS = ("licensee_name", "director_name", "manager_name", "data_sources")
+
 @app.get("/api/supabase/schools")
 def get_supabase_schools_endpoint(
     search: Optional[str] = None,
@@ -618,7 +625,7 @@ def get_supabase_schools_endpoint(
     include_closed: bool = False,   # admin school list only; the public site never sets it
 ):
     try:
-        return fetch_supabase_schools(
+        data = fetch_supabase_schools(
             search=search,
             province=province,
             curriculum=curriculum,
@@ -627,6 +634,11 @@ def get_supabase_schools_endpoint(
             offset=offset,
             include_closed=include_closed,
         )
+        if not include_closed:
+            for school in data["schools"]:
+                for field in ADMIN_ONLY_FIELDS:
+                    school.pop(field, None)
+        return data
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

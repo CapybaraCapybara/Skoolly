@@ -25,7 +25,6 @@ export interface School {
   levels?: string[];
   tuitionStart: number;
   distance: number;
-  language: string;
   grades: string;
   /** Auto-generated from the raw English name (keeps acronyms like NIST) */
   initials: string;
