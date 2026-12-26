@@ -12,7 +12,7 @@ from typing import Any
 
 # Bare name like every other pipeline module: importing it as pipeline.supabase_sync as well
 # would load supabase_sync twice.
-from supabase_sync import CURRICULUM_LABELS, db_connect, dict_row, HAS_WEB_DATA, _version_safety
+from supabase_sync import CURRICULUM_LABELS, PAGE_POS, db_connect, dict_row, HAS_WEB_DATA, _version_safety
 from grade_years import year_rows
 
 
@@ -46,17 +46,13 @@ def fetch_published_fees(dsn: str | None = None) -> list[dict[str, Any]]:
 
     with db_connect(dsn, row_factory=dict_row) as conn:
         with conn.cursor() as cur:
-            cur.execute("""
+            cur.execute(f"""
                 SELECT s.school_id::text AS school_id, s.opec_school_code, s.name_en, s.name_th,
                        s.official_website_url, s.curriculums, v.scraped_page_url,
                        COALESCE((v.data_snapshot->'web_origin'->>'collected_at')::timestamptz, v.submitted_at) AS collected_at,
                        f.grade_label, f.level_code, f.annual_thb, f.semester_thb,
                        f.academic_year, f.notes,
-                       -- where the row sits on the school's own page, which lists grades youngest first
-                       (SELECT min(e.i) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(v.data_snapshot->'tuition_by_grade') = 'array'
-                                                                       THEN v.data_snapshot->'tuition_by_grade' ELSE '[]' END)
-                                             WITH ORDINALITY e(item, i)
-                         WHERE e.item->>'grade_level' = f.grade_label) AS page_pos
+                       {PAGE_POS} AS page_pos
                 FROM school_data.version_fees f
                 JOIN school_data.schools s ON s.current_published_version_id = f.version_id
                 JOIN school_data.school_versions v ON v.version_id = f.version_id

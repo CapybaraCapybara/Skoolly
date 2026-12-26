@@ -1536,16 +1536,21 @@ def fetch_pending_versions(opec_curriculums: dict[str, Any] | None = None,
             return versions
 
 
+# Where a version_fees row (f) sits on the school's own page (snapshot of its version v), which lists grades youngest first
+PAGE_POS = """(SELECT min(e.i)
+                FROM jsonb_array_elements(CASE WHEN jsonb_typeof(v.data_snapshot->'tuition_by_grade') = 'array'
+                                               THEN v.data_snapshot->'tuition_by_grade' ELSE '[]' END)
+                     WITH ORDINALITY e(item, i)
+                WHERE e.item->>'grade_level' = f.grade_label)"""
+
+
 def _read_model(cur, version_id: Any) -> dict[str, Any]:
     """What schools shows from a version (pub_* columns): the tuition range and the safeguarding policy.
     annual_thb only: a school may have 2 or 3 terms, so semester_thb can't be annualized. The range runs
     over the calculator's school years (year_rows), so a half-day option is not shown as the starting fee."""
-    rows = cur.execute("""
+    rows = cur.execute(f"""
         SELECT f.grade_label AS grade_level, f.annual_thb,
-               (SELECT min(e.i) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(v.data_snapshot->'tuition_by_grade') = 'array'
-                                                               THEN v.data_snapshot->'tuition_by_grade' ELSE '[]' END)
-                                     WITH ORDINALITY e(item, i)
-                 WHERE e.item->>'grade_level' = f.grade_label) AS page_pos
+               {PAGE_POS} AS page_pos
         FROM school_data.version_fees f JOIN school_data.school_versions v ON v.version_id = f.version_id
         WHERE f.version_id = %s AND f.annual_thb > 0
     """, (version_id,)).fetchall()
@@ -1777,16 +1782,12 @@ def _version_detail(cur, vid, number, snapshot, has_web, school) -> dict[str, An
     """Everything one version holds for the admin: fees (in the order the school's page lists them),
     extra fees, safety, facilities, and `school` (link, pin, curriculums)."""
     snap = _snapshot(snapshot)
-    fees = cur.execute("""
+    fees = cur.execute(f"""
         SELECT f.grade_label, f.annual_thb::float8 AS annual_thb, f.semester_thb::float8 AS semester_thb, f.notes
         FROM school_data.version_fees f
         JOIN school_data.school_versions v ON v.version_id = f.version_id
         WHERE f.version_id = %s
-        ORDER BY (SELECT min(e.i)
-                  FROM jsonb_array_elements(CASE WHEN jsonb_typeof(v.data_snapshot->'tuition_by_grade') = 'array'
-                                                 THEN v.data_snapshot->'tuition_by_grade' ELSE '[]' END)
-                       WITH ORDINALITY e(item, i)
-                  WHERE e.item->>'grade_level' = f.grade_label) NULLS LAST, f.grade_label
+        ORDER BY {PAGE_POS} NULLS LAST, f.grade_label
     """, (vid,)).fetchall() if vid else []
     facilities = snap.get("facilities") if has_web else None
     return {

@@ -20,7 +20,6 @@ import {
   RefreshCw,
   Eye,
   SearchCheck,
-  XCircle,
   AlertTriangle,
   Info,
 } from "lucide-react";
@@ -335,7 +334,7 @@ export function AdminPage({
     setActionLoading(true);
     try {
       showToast("กำลังดึงข้อมูลจาก สช.");
-      await syncOpecToSupabase({ fetchFresh: true, publishInitial: true });
+      await syncOpecToSupabase();
       pollProgress();
     } catch (err: any) {
       showToast(`ดึงข้อมูล OPEC ไม่สำเร็จ: ${err.message || "เกิดข้อผิดพลาด"}`);

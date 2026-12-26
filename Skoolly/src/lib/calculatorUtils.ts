@@ -223,32 +223,10 @@ const FREQUENCY_MULTIPLIER: Partial<Record<FeeFrequency, number>> = {
   per_month: 12,
 };
 
-// Same phrases as FEE_FREQUENCY_PATTERNS in supabase_sync.py, for rows still marked unknown
-const FREQUENCY_PATTERNS: [FeeFrequency, RegExp][] = [
-  // "once a year" / "once per term" is a rate, not a one-off fee
-  ["once", /\bonce\b(?!\s+(?:a|per|each|every)\b)|one[- ]?time|one[- ]?off|lump[- ]sum|ครั้งเดียว|แรกเข้า/i],
-  ["per_year", /per (?:academic |school )?year|per annum|\bannual(?:ly)?\b|\byearly\b|a year\b|ต่อปี|รายปี/i],
-  ["per_semester", /(?:per|each|a|every) semester|semesterly|\/\s?semester|ต่อภาค|รายภาค/i],
-  ["per_term", /(?:per|each|a|every) term\b|\btermly\b|\/\s?term\b|\bterm (?:rate|fee)|\bterm 1\b|ต่อเทอม|รายเทอม/i],
-  ["per_month", /per month|\bmonthly\b|a month\b|\/\s?month\b|ต่อเดือน|รายเดือน/i],
-];
-
-/** Frequency from the wording; the earliest phrase wins, since notes like "per year (or 10,000 per semester)" give two rates */
-function guessFrequency(text: string): FeeFrequency | null {
-  let best: { at: number; freq: FeeFrequency } | null = null;
-  for (const [freq, re] of FREQUENCY_PATTERNS) {
-    const at = text.search(re);
-    if (at >= 0 && (!best || at < best.at)) best = { at, freq };
-  }
-  return best?.freq ?? null;
-}
-
-/** Times a year the school says the fee is charged, or undefined when it doesn't say */
+/** Times a year the school says the fee is charged, or undefined when it doesn't say. The wording was already
+ * read when the draft was saved (guess_fee_frequency in supabase_sync.py), so an unknown here stays unknown. */
 function statedMultiplier(cost: ScrapedHiddenCost): number | undefined {
-  const freq = (cost.frequency && FREQUENCY_MULTIPLIER[cost.frequency] !== undefined)
-    ? cost.frequency
-    : guessFrequency(cost.notes || "") ?? guessFrequency(cost.name);
-  return freq ? FREQUENCY_MULTIPLIER[freq] : undefined;
+  return cost.frequency ? FREQUENCY_MULTIPLIER[cost.frequency] : undefined;
 }
 
 // Paid on joining, for one exam, for a visa or on leaving; a bus, books or meals come round every year

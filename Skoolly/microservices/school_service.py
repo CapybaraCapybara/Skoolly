@@ -259,20 +259,12 @@ def step_fetch_opec(progress, import_to_supabase=True):
         return
     execute_opec_import(records=records, publish_initial=True, progress_callback=progress)
     _sync(progress, "แหล่งที่มาของข้อมูล", update_supabase_school_sources, records)
-    # Only a fresh OPEC list says which schools OPEC dropped; step_import's file on disk may be old
+    # Only a fresh OPEC list says which schools OPEC dropped
     presence = mark_opec_presence([r.get("school_code") for r in records if not r.get("opec_missing")])
     if presence["missing_still_shown"]:
         progress("ดึงข้อมูลจาก OPEC เสร็จแล้ว", 100, 100,
                  f"มีโรงเรียนที่ไม่อยู่ในรายชื่อ OPEC แล้ว {presence['missing_still_shown']} แห่ง "
                  "ดูได้ที่รายชื่อโรงเรียน ตัวกรอง \"ไม่อยู่ในรายชื่อ OPEC แล้ว\"")
-
-
-def step_import(progress):
-    """Imports the dataset already on disk, without asking OPEC again."""
-    records = get_current_schools()
-    if not records:
-        raise RuntimeError("ยังไม่มีข้อมูลโรงเรียนในเครื่อง กดดึงข้อมูล OPEC ก่อน")
-    execute_opec_import(records=records, publish_initial=True, progress_callback=progress)
 
 
 def step_names_en(progress):
@@ -567,10 +559,6 @@ def api_start_health_check():
 def api_get_health_check_status():
     return get_health_state()
 
-class SyncSupabasePayload(BaseModel):
-    fetch_fresh: bool = True
-    publish_initial: bool = True
-
 @app.get("/api/supabase/status")
 def get_supabase_status():
     return test_database_connection()
@@ -584,13 +572,8 @@ def run_init_schema():
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/sync-to-supabase")
-def trigger_sync_to_supabase(payload: Optional[SyncSupabasePayload] = None):
-    payload = payload or SyncSupabasePayload()
-    if payload.fetch_fresh:
-        step = (FETCH[0], step_fetch_opec)
-    else:
-        step = ("นำเข้า Supabase", step_import)
-    return _start_job("กำลังเตรียมนำเข้าข้อมูลสู่ Supabase...", "เริ่มดึงข้อมูลและนำเข้า Supabase", [step])
+def trigger_sync_to_supabase():
+    return _start_job("กำลังเตรียมนำเข้าข้อมูลสู่ Supabase...", "เริ่มดึงข้อมูลและนำเข้า Supabase", [FETCH])
 
 @app.get("/api/public/fees")
 def get_public_fees():

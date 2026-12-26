@@ -181,17 +181,9 @@ export async function initSupabaseSchema(): Promise<{ status: string; message: s
   });
 }
 
-export async function syncOpecToSupabase(options?: {
-  fetchFresh?: boolean;
-  publishInitial?: boolean;
-}): Promise<{ status: string }> {
+export async function syncOpecToSupabase(): Promise<{ status: string }> {
   return request(`/api/sync-to-supabase`, "เริ่มนำเข้าข้อมูลไม่สำเร็จ", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      fetch_fresh: options?.fetchFresh ?? true,
-      publish_initial: options?.publishInitial ?? true,
-    }),
   });
 }
 
