@@ -114,12 +114,19 @@ export function getSchoolGrades(school?: ScrapedSchoolData): ScrapedTuitionGrade
   return (school?.tuition_by_grade ?? []).filter((g) => typeof g.annual_thb === "number" && g.annual_thb > 0);
 }
 
+/** False when the back end couldn't put the school's rows on the grade scale (grade_years.py): a row may cover several
+ * years or be one of several options, so only one year can be priced */
+export const yearsKnown = (grades: ScrapedTuitionGrade[]) => grades.every((g) => g.order_start != null);
+
 /** Grades to compare schools by. `value` is order_start on the back end's 0-16 scale (grade_years.py), where
  * 0 and 1 are both เตรียมอนุบาล */
 export const COMPARE_GRADES = Array.from({ length: 16 }, (_, i) => i + 1).map((value) => ({
   value,
   label: value === 1 ? "เตรียมอนุบาล" : value <= 4 ? `อ.${value - 1}` : value <= 10 ? `ป.${value - 4}` : `ม.${value - 10}`,
 }));
+
+/** "ป.1" for a grade's place on that scale */
+export const thaiGrade = (order: number) => COMPARE_GRADES[Math.max(order, 1) - 1].label;
 
 /** Yearly tuition range of one COMPARE_GRADES grade, or of the whole school (null, or `unmatched` when the
  * school's grade names couldn't be put on the scale). min/max are null when the school lists no fee for that grade. */
@@ -236,15 +243,36 @@ function guessFrequency(text: string): FeeFrequency | null {
   return best?.freq ?? null;
 }
 
-/**
- * Annualized cost multiplier for an add-on item: the stored frequency when known,
- * otherwise read from the notes, then the name. Defaults to once a year.
- */
-export function getAddonAnnualMultiplier(cost: ScrapedHiddenCost): number {
+/** Times a year the school says the fee is charged, or undefined when it doesn't say */
+function statedMultiplier(cost: ScrapedHiddenCost): number | undefined {
   const freq = (cost.frequency && FREQUENCY_MULTIPLIER[cost.frequency] !== undefined)
     ? cost.frequency
     : guessFrequency(cost.notes || "") ?? guessFrequency(cost.name);
-  return (freq && FREQUENCY_MULTIPLIER[freq]) ?? 1;
+  return freq ? FREQUENCY_MULTIPLIER[freq] : undefined;
+}
+
+// Paid on joining, for one exam, for a visa or on leaving; a bus, books or meals come round every year
+const ONE_OFF_RE = /application|placement|joining|reservation|wait-?list|assessment|interview|\btest\b|exam|graduation|visa|transcript|สมัคร|แรกเข้า|จองสิทธิ์/i;
+
+/**
+ * Times a year an add-on is charged, 0 = once. When the school gives no pay cycle: once for a fee paid only in some
+ * cases, an admission-type fee or one that is paid back; otherwise every year. addonCycleNote says so to the parent.
+ */
+export function getAddonAnnualMultiplier(cost: ScrapedHiddenCost): number {
+  const stated = statedMultiplier(cost);
+  if (stated !== undefined) return stated;
+  const once =
+    cost.frequency === "conditional" ||
+    ONE_OFF_RE.test(cost.name) ||
+    (ENTRANCE_FEE_RE.test(cost.name) && !RE_ENROL_RE.test(cost.name)) ||
+    depositRefund(cost) === "yes";
+  return once ? 0 : 1;
+}
+
+/** How a fee with no stated pay cycle is counted, for the parent to check; null when the school states it */
+export function addonCycleNote(cost: ScrapedHiddenCost): string | null {
+  if (statedMultiplier(cost) !== undefined) return null;
+  return getAddonAnnualMultiplier(cost) === 0 ? "ไม่ระบุรอบจ่าย นับครั้งเดียว" : "ไม่ระบุรอบจ่าย นับเป็นรายปี";
 }
 
 /**
@@ -283,7 +311,7 @@ export function calculateSchoolCosts(school: ScrapedSchoolData, state: Calculato
 
   // 2. Multi-Year Schedule & Annual Tuition
   // 17 = every year from pre-nursery to ม.6 (the 0-16 scale in grade_years.py)
-  const duration = Math.max(1, Math.min(state.durationYears || 1, 17));
+  const duration = yearsKnown(grades) ? Math.max(1, Math.min(state.durationYears || 1, 17)) : 1;
   const startIndex = Math.max(0, Math.min(state.startingGradeIndex || 0, Math.max(0, grades.length - 1)));
 
   // 3. Dynamic Add-ons calculation (Only for selected items that this school actually has)
@@ -303,7 +331,7 @@ export function calculateSchoolCosts(school: ScrapedSchoolData, state: Calculato
           unitAmountTHB: addon.amount_thb,
           totalAmountTHB: addon.amount_thb,
           isOneTime: true,
-          notes: addon.notes || "จ่ายครั้งเดียว",
+          notes: [addon.notes, addonCycleNote(addon)].filter(Boolean).join(" · ") || "จ่ายครั้งเดียว",
         });
       } else {
         const annualCost = addon.amount_thb * multiplier;
@@ -314,7 +342,7 @@ export function calculateSchoolCosts(school: ScrapedSchoolData, state: Calculato
           unitAmountTHB: annualCost,
           totalAmountTHB: annualCost * duration,
           isOneTime: false,
-          notes: addon.notes || (multiplier > 1 ? `${multiplier} ครั้งต่อปี` : "ต่อปี"),
+          notes: [addon.notes, addonCycleNote(addon)].filter(Boolean).join(" · ") || (multiplier > 1 ? `${multiplier} ครั้งต่อปี` : "ต่อปี"),
         });
       }
     }
@@ -360,7 +388,7 @@ export function calculateSchoolCosts(school: ScrapedSchoolData, state: Calculato
     unitAmountTHB: Math.round(totalTuitionTHB / duration),
     totalAmountTHB: totalTuitionTHB,
     isOneTime: false,
-    notes: `${startLabel} ถึง ${endLabel}`,
+    notes: startLabel === endLabel ? startLabel : `${startLabel} ถึง ${endLabel}`,
   });
 
   const totalJourneyCostTHB = totalTuitionTHB + (annualAddonsPerYear * duration) + oneTimeTotalTHB;

@@ -30,7 +30,7 @@ _SEP = r"\s*(?:-|to|through|&|and|,|/)\s*"
 _NUMBERED = [
     ("KS", r"\bkey\s*stage\s*(\d)", None),
     ("EY", r"\b(?:early\s*years?|ey|fs|foundation\s*stage)\s*(\d)(?:" + _SEP + r"(?:early\s*years?|ey|fs|foundation\s*stage)?\s*(\d))?\b", lambda n: n + 1),
-    ("PREK", r"\bpre[-\s]?k(?:indergarten|g)?\s*(\d)(?:" + _SEP + r"(?:pre[-\s]?k(?:indergarten|g)?)?\s*(\d))?\b", lambda n: n - 1),
+    ("PREK", r"\b(?:pre[-\s]?k(?:indergarten|g)?|pk|pre[-\s]?school)\s*(\d)(?:" + _SEP + r"(?:pre[-\s]?k(?:indergarten|g)?|pk|pre[-\s]?school)?\s*(\d))?\b", "PREK"),
     ("NURSERY", r"\bnursery\s*(\d)(?:" + _SEP + r"(?:nursery)?\s*(\d))?\b", lambda n: n - 1),
     ("TH_KG", r"(?:อนุบาล|\banuban)\s*(\d)", lambda n: n + 1),
     ("TH_P", r"(?:ประถม(?:ศึกษา)?(?:ปีที่)?|\bpratum|ป\.)\s*(\d)", lambda n: n + 4),
@@ -38,8 +38,8 @@ _NUMBERED = [
     ("DP", r"\b(?:ib\s*)?diploma(?:\s*programme)?\s*(\d)\b", lambda n: n + 14),
     ("SEC", r"\bsecondary\s*(\d)\b", lambda n: n + 10),
     ("K", r"\b(?:kg|k|kindergarten|kinder)\s*(?:level\s*)?(\d)(?:" + _SEP + r"(?:kg|k|kindergarten)?\s*(\d))?\b", "K"),
-    ("YEAR", r"\byears?\s*(\d{1,2})(?:" + _SEP + r"(?:years?\s*)?(\d{1,2}))?\b", "YEAR"),
-    ("GRADE", r"\b(?:grades?|g|class|standard|primary)\s*(\d{1,2})(?:" + _SEP + r"(?:grades?|g)?\s*(\d{1,2}))?\b", lambda n: n + 4),
+    ("YEAR", r"\b(?:years?|yrs?|y)\s*(\d{1,2})(?:" + _SEP + r"(?:(?:years?|yrs?|y)\s*)?(\d{1,2}))?\b", "YEAR"),
+    ("GRADE", r"\b(?:grades?|g-?|class|standard|primary)\s*(\d{1,2})(?:" + _SEP + r"(?:grades?|g-?)?\s*(\d{1,2}))?\b", lambda n: n + 4),
     ("GRADE", r"\b(\d{1,2})(?:st|nd|rd|th)\s*grade\b", lambda n: n + 4),
 ]
 
@@ -51,7 +51,8 @@ _NAMED = [
     (r"\bjunior\s*pre[-\s]?k(?:indergarten)?\b", 0),
     (r"\bsenior\s*pre[-\s]?k(?:indergarten)?\b", 1),
     (r"\bpre[-\s]?nursery\b|\bpn\b|\btoddlers?(?:\s*prep)?\b|\bplaygroup\b|\btps\b|\btiger cubs\b|\blion cubs\b|\bmini dragons\b|\bpre[-\s]?early\s*years\b|เตรียมอนุบาล", 0),
-    (r"\bpre[-\s]?k(?:indergarten|indy|g)?\b|\bk0\b", 1),
+    (r"\bpre[-\s]?k(?:indergarten|indy|g)?\b|\bk0\b|\bpk\b", 1),
+    (r"\b18\s*months\b", 0),
     (r"\bnursery\b", 1),
     (r"\bpre[-\s]?reception\b", 2),
     (r"\bjunior\s*kindergarten\b|\bjunior\s*k\b", 2),
@@ -72,7 +73,14 @@ _STAGES = [
     (r"\bmiddle(?:\s*school)?\b", (11, 13)),
     (r"\bhigh(?:\s*school)?\b", (14, 16)),
     (r"\bprimary\b|\belementary\b|ประถม", (5, 10)),
+    (r"อนุบาล", (2, 4)),
+    (r"มัธยม(?:ศึกษา)?(?:ตอน)?ต้น", (11, 13)),
+    (r"มัธยม(?:ศึกษา)?(?:ตอน)?ปลาย", (14, 16)),
 ]
+
+
+# "Kindergarten (3-6 years old)", a Montessori "Primary (3 - 6 years)", "Age 3-6": all three kindergarten years
+_AGES_3_TO_6 = re.compile(r"(?:\(|\bages?)\s*3\s*[-–]\s*6\s*(?:\)|years?|yrs?)", re.IGNORECASE)
 
 
 def _clean(label):
@@ -82,7 +90,7 @@ def _clean(label):
     return text
 
 
-def _tokens(text, year_offset, k_by_age=None):
+def _tokens(text, year_offset, k_by_age=None, prek_by_age=True):
     """[(start, end, family)] for every grade named in `text`."""
     found = []
 
@@ -104,6 +112,10 @@ def _tokens(text, year_offset, k_by_age=None):
                 # year_rows decides this once per school so "K2" and "K4" on the same page don't collide
                 by_age = k_by_age if k_by_age is not None else max(nums) >= 4
                 idx = [n - 1 if by_age else n + 1 for n in nums]
+            elif convert == "PREK":
+                # PreK2-PreK4 are ages (PreK3 = 3 years old); a school that stops at PreK2 numbers the two years
+                # before its kindergarten year
+                idx = [n - 1 if prek_by_age else n + 1 for n in nums]
             elif convert == "YEAR":
                 idx = [n + year_offset for n in nums]
             else:
@@ -125,13 +137,15 @@ def _width(found):
     return max(e for _, e, _ in found) - min(s for s, _, _ in found)
 
 
-def grade_span(label, curriculums=(), k_by_age=None):
+def grade_span(label, curriculums=(), k_by_age=None, prek_by_age=True):
     """(first, last, family) on the 0-16 scale for one tuition label, or None when it can't be read."""
     year_offset = 4 if "AUSTRALIAN" in curriculums and "BRITISH" not in curriculums else 3
     text = _clean(label)
     outside = re.sub(r"\([^)]*\)", " ", text)
-    found = _tokens(outside, year_offset, k_by_age)
-    inside = _tokens(" ".join(re.findall(r"\(([^)]*)\)", text)), year_offset, k_by_age)
+    found = _tokens(outside, year_offset, k_by_age, prek_by_age)
+    inside = _tokens(" ".join(re.findall(r"\(([^)]*)\)", text)), year_offset, k_by_age, prek_by_age)
+    if _AGES_3_TO_6.search(label or "") and all(f == "NAMED" for _, _, f in found + inside):
+        return 2, 4, "STAGE"
     # "Key Stage 2 (Year 3 - 6)" and "Kindergarten (K1-K3)" give the grades inside the brackets;
     # otherwise the brackets hold a synonym ("K1 (FS2)", "Nursery (EY1)") and are ignored
     if inside and (not found or (all(f == "NAMED" for _, _, f in found)
@@ -171,12 +185,43 @@ def _year_name(idx, family, label, year_offset):
     return label
 
 
+def _widen_kindergarten(rows, spans):
+    """One row can price all of kindergarten, and only the school's other rows tell. With no row for อ.1 or อ.2:
+    - a "Pre-Kindergarten" row before a kindergarten year is both of them (ISB: Pre-K1 = อ.1, Pre-K2 = อ.2);
+    - otherwise a row that is just "Kindergarten" is อ.1-อ.3 (Chiangrai, Oak Meadow, Lighthouse: K1-K3).
+    "Grades K-5" is left alone: there K is the one year before Grade 1 (Grace: age 5)."""
+    covered = {i for start, end, _ in spans for i in range(start, end + 1)}
+    if 4 not in covered or covered & {2, 3}:
+        return spans
+    labels = [r.get("grade_level") or "" for r in rows]
+    prek = [bool(re.search(r"\bpre[-\s]?k(?:indergarten|g)?\b|\bpk\b", label, re.IGNORECASE)) for label in labels]
+    if any(prek):
+        return [(2, 3, f) if is_prek and (start, end) == (1, 1) else (start, end, f)
+                for is_prek, (start, end, f) in zip(prek, spans)]
+    return [(2, 4, f) if (start, end) == (4, 4) and re.search(r"\b(?:kindergarten|kg)\b", label, re.IGNORECASE) else (start, end, f)
+            for label, (start, end, f) in zip(labels, spans)]
+
+
+def _close_kindergarten_gap(spans):
+    """Schools with no อ.1, อ.2 or อ.3 row between younger and older ones: their names run one year ahead of the
+    fixed scale ("Nursery" then "Reception", or "Nursery 1-2, K1-2" then "Primary 1"), so the younger rows move up
+    one. Not when a younger row names its year for certain (อนุบาล 1, EY1), and not for a gap of two or more."""
+    covered = {i for start, end, _ in spans for i in range(start, end + 1)}
+    for gap in (2, 3, 4):
+        if gap not in covered and {gap - 1, gap + 1} <= covered:
+            if any(end < gap and family in ("TH_KG", "EY") for _, end, family in spans):
+                return spans
+            return [(s + 1, e + 1, f) if e < gap else (s, e, f) for s, e, f in spans]
+    return spans
+
+
 def year_rows(rows, curriculums=()):
     """
     One tuition row per school year, youngest first. `rows` are dicts with grade_level, annual_thb
     and page_pos (the row's place on the school's own page). Every row keeps its fields and gains
-    order_start/order_end and display_name. If any label can't be read, the rows come back in page
-    order unchanged, one row per year as before, rather than guessing.
+    order_start/order_end and display_name. A label that names no grade ("Intensive English Programme")
+    is left out. When most labels can't be read, the rows come back in page order without order_start:
+    nobody knows how many years each one covers, so the calculator prices one year at a time.
     """
     year_offset = 4 if "AUSTRALIAN" in curriculums and "BRITISH" not in curriculums else 3
     by_page = sorted(rows, key=lambda r: r.get("page_pos") or 0)
@@ -184,12 +229,20 @@ def year_rows(rows, curriculums=()):
     grades = [r for r in by_page if not re.search(r"\bboarding\b", r.get("grade_level") or "", re.IGNORECASE)]
     k_by_age = any(re.search(r"\b(?:kg|k|kindergarten|kinder)\s*(?:level\s*)?[45]\b", r.get("grade_level") or "",
                              re.IGNORECASE) for r in grades)
-    spans = [grade_span(r.get("grade_level"), curriculums, k_by_age) for r in grades]
-    if not grades or any(s is None for s in spans):
-        # shortcut: unreadable labels stay one row each in page order (a band like "Years 7-9" counts
-        # as one year); boarding rows are still dropped. Upgrade by reading the unreadable labels.
+    prek_pattern = next(p for family, p, _ in _NUMBERED if family == "PREK")
+    prek_nums = [int(n) for r in grades for m in re.finditer(prek_pattern, _clean(r.get("grade_level")), re.IGNORECASE)
+                 for n in m.groups() if n]
+    prek_by_age = k_by_age or max(prek_nums, default=0) > 2
+    spans = [grade_span(r.get("grade_level"), curriculums, k_by_age, prek_by_age) for r in grades]
+    if 2 * spans.count(None) >= len(spans):   # also when there are no rows at all
         return grades or by_page
-    by_page = grades
+    if None in spans:
+        covered = {i for s in spans if s for i in range(s[0], s[1] + 1)}
+        # a year missing between ป.1 and ม.6: the unread label may be that grade, not a programme
+        if set(range(max(5, min(covered)), max(covered))) - covered:
+            return grades
+    by_page = [r for r, s in zip(grades, spans) if s]
+    spans = _close_kindergarten_gap(_widen_kindergarten(by_page, [s for s in spans if s]))
 
     out = []
     for idx in sorted({i for start, end, _ in spans for i in range(start, end + 1)}):

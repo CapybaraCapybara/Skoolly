@@ -12,7 +12,7 @@ from typing import Any
 
 # Bare name like every other pipeline module: importing it as pipeline.supabase_sync as well
 # would load supabase_sync twice.
-from supabase_sync import db_connect, dict_row, HAS_WEB_DATA, _version_safety
+from supabase_sync import CURRICULUM_LABELS, db_connect, dict_row, HAS_WEB_DATA, _version_safety
 from grade_years import year_rows
 
 
@@ -70,7 +70,7 @@ def fetch_published_fees(dsn: str | None = None) -> list[dict[str, Any]]:
                     "school_name": _display_name(row["name_en"], row["name_th"]),
                     "homepage_url": row["official_website_url"] or "",
                     "page_scraped": row["scraped_page_url"] or "",
-                    "curriculum": ", ".join(row["curriculums"] or []),
+                    "curriculum": ", ".join(CURRICULUM_LABELS.get(c, c) for c in row["curriculums"] or []),
                     "curriculum_codes": row["curriculums"] or [],
                     "status": "ok",
                     "tuition_found": True,

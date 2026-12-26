@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   Check,
   ChevronDown,
-  ChevronUp,
   ShieldCheck,
   Download,
   Share2,
@@ -15,7 +14,6 @@ import {
   X,
   Users,
   Info,
-  GraduationCap,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -25,14 +23,30 @@ import { getSchools } from "@/api/schoolsApi";
 import { curriculumLabel } from "@/lib/labels";
 import {
   ScrapedSchoolData,
+  ScrapedTuitionGrade,
   CalculatorState,
   calculateSchoolCosts,
   formatCurrency,
   getSchoolGrades,
   getSchoolAvailableAddons,
+  addonCycleNote,
   getAddonAnnualMultiplier,
+  thaiGrade,
+  yearsKnown,
   findAdmissionFees,
 } from "@/lib/calculatorUtils";
+
+// School stages on the 0-16 grade scale (order_start, grade_years.py)
+const STAGES: [title: string, first: number, last: number][] = [
+  ["เตรียมอนุบาล", 0, 1],
+  ["อนุบาล", 2, 4],
+  ["ประถม", 5, 10],
+  ["มัธยมต้น", 11, 13],
+  ["มัธยมปลาย", 14, 16],
+];
+
+// What the scraper calls a price the school gives without naming a grade
+const UNNAMED_GRADES: Record<string, string> = { "Starting price": "ราคาเริ่มต้น", "All Grades": "ทุกชั้น" };
 
 interface CostCalculatorPageProps {
   initialSchoolId?: number;
@@ -48,8 +62,6 @@ export function CostCalculatorPage({
   const [selectedSchoolIndex, setSelectedSchoolIndex] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [isDropdownOpen, setIsDropdownOpen] = useState<boolean>(false);
-  const [showYearlyTable, setShowYearlyTable] = useState<boolean>(true);
-  const [showTuitionTiers, setShowTuitionTiers] = useState<boolean>(false);
   const [copiedNotification, setCopiedNotification] = useState<boolean>(false);
 
   // Form State
@@ -96,253 +108,25 @@ export function CostCalculatorPage({
   const grades = useMemo(() => {
     return currentSchool ? getSchoolGrades(currentSchool) : [];
   }, [currentSchool]);
+  const multiYear = yearsKnown(grades);
 
   const availableAddons = useMemo(() => {
     return currentSchool ? getSchoolAvailableAddons(currentSchool) : [];
   }, [currentSchool]);
 
+  // Stages this school teaches, each with the row where it ends
   const schoolStages = useMemo(() => {
-    if (!grades.length) return [];
-    const set = new Set<string>();
-    grades.forEach((g) => {
-      if (g.level_code === "PRE_NURSERY" || g.display_name?.includes("เตรียมอนุบาล")) set.add("เตรียมอนุบาล");
-      else if (g.level_code === "KINDERGARTEN" || g.display_name?.includes("อ.")) set.add("อนุบาล");
-      else if (g.level_code === "PRIMARY" || g.display_name?.includes("ป.")) set.add("ประถม");
-      else if (g.level_code === "LOWER_SECONDARY" || g.display_name?.includes("ม.1") || g.display_name?.includes("ม.2") || g.display_name?.includes("ม.3")) set.add("มัธยมต้น");
-      else if (g.level_code === "UPPER_SECONDARY" || g.display_name?.includes("ม.4") || g.display_name?.includes("ม.5") || g.display_name?.includes("ม.6")) set.add("มัธยมปลาย");
+    if (!multiYear) return [];
+    return STAGES.flatMap(([title, first, last]) => {
+      const rows = grades.flatMap((g, i) => (g.order_start! >= first && g.order_start! <= last ? [i] : []));
+      return rows.length ? [{ title, endIdx: rows[rows.length - 1] }] : [];
     });
-    return Array.from(set);
-  }, [grades]);
+  }, [grades, multiYear]);
 
-  // Kindergarten boundary helper index
-  const kgEndIdx = useMemo(() => {
-    if (!grades.length) return -1;
-    for (let i = grades.length - 1; i >= 0; i--) {
-      const g = grades[i];
-      if (
-        g.level_code === "KINDERGARTEN" ||
-        g.level_code === "PRE_NURSERY" ||
-        // order_* use the 0-16 scale of grade_years.py: 0-4 ก่อนอนุบาล-อ.3, 5-10 ป.1-6, 11-13 ม.1-3
-        (typeof g.order_end === "number" && g.order_end <= 4) ||
-        g.display_name?.includes("อ.") ||
-        g.display_name?.includes("เตรียมอนุบาล")
-      ) {
-        return i;
-      }
-    }
-    return -1;
-  }, [grades]);
-
-  // Primary boundary helper index
-  const primaryEndIdx = useMemo(() => {
-    if (!grades.length) return -1;
-    for (let i = grades.length - 1; i >= 0; i--) {
-      const g = grades[i];
-      if (
-        g.level_code === "PRIMARY" ||
-        (typeof g.order_end === "number" && g.order_end >= 5 && g.order_end <= 10) ||
-        g.display_name?.includes("ป.")
-      ) {
-        return i;
-      }
-    }
-    return -1;
-  }, [grades]);
-
-  // Lower secondary boundary helper index
-  const lowerSecEndIdx = useMemo(() => {
-    if (!grades.length) return -1;
-    for (let i = grades.length - 1; i >= 0; i--) {
-      const g = grades[i];
-      if (
-        g.level_code === "LOWER_SECONDARY" ||
-        (typeof g.order_end === "number" && g.order_end >= 11 && g.order_end <= 13) ||
-        g.display_name?.includes("ม.1") ||
-        g.display_name?.includes("ม.2") ||
-        g.display_name?.includes("ม.3")
-      ) {
-        return i;
-      }
-    }
-    return -1;
-  }, [grades]);
-
-  // 4 Stage milestone targets for 1-click education journey selection (Option 3)
-  const stageMilestones = useMemo(() => {
-    const s1Start = 0;
-    const s1End = kgEndIdx >= 0 ? kgEndIdx : -1;
-
-    const s2Start = s1End >= 0 ? s1End + 1 : 0;
-    const s2End = primaryEndIdx >= 0 ? primaryEndIdx : -1;
-
-    const s3Start = s2End >= 0 ? s2End + 1 : s2Start;
-    const s3End = lowerSecEndIdx >= 0 ? lowerSecEndIdx : -1;
-
-    const s4Start = s3End >= 0 ? s3End + 1 : s3Start;
-    const s4End = grades.length > 0 ? grades.length - 1 : -1;
-
-    return [
-      {
-        id: "kg",
-        stageNum: "ช่วงที่ 1",
-        title: "เตรียม / อนุบาล",
-        subtitle: "อ.1 – อ.3",
-        startIdx: s1Start,
-        endIdx: s1End,
-      },
-      {
-        id: "primary",
-        stageNum: "ช่วงที่ 2",
-        title: "ประถมศึกษา",
-        subtitle: "ป.1 – ป.6",
-        startIdx: s2Start,
-        endIdx: s2End,
-      },
-      {
-        id: "lower_sec",
-        stageNum: "ช่วงที่ 3",
-        title: "มัธยมศึกษาตอนต้น",
-        subtitle: "ม.1 – ม.3",
-        startIdx: s3Start,
-        endIdx: s3End,
-      },
-      {
-        id: "graduation",
-        stageNum: "ช่วงที่ 4",
-        title: "มัธยมศึกษาตอนปลาย",
-        subtitle: "ม.4 – ม.6 (จบการศึกษา)",
-        startIdx: s4Start,
-        endIdx: s4End,
-      },
-    ];
-  }, [grades.length, kgEndIdx, primaryEndIdx, lowerSecEndIdx]);
-
-  // Short label helper for grade node timeline strip
-  const getGradeShortLabel = (g: { display_name?: string | null; grade_level?: string }, idx: number): string => {
-    const name = g.display_name || g.grade_level || "";
-    if (/เตรียมอนุบาล/i.test(name)) return "ต.อ.";
-    
-    // Check abbreviation first
-    const abbrevMatch = name.match(/(อ\.\d(?:[–-]อ?\.\d)?|ป\.\d(?:[–-]ป?\.\d)?|ม\.\d(?:[–-]ม?\.\d)?)/);
-    if (abbrevMatch) return abbrevMatch[0].replace(/–/g, "-");
-
-    // Check full Thai names
-    const mThai = name.match(/มัธยมศึกษาปีที่\s*(\d)(?:[–-](\d))?/);
-    if (mThai) return mThai[2] ? `ม.${mThai[1]}-${mThai[2]}` : `ม.${mThai[1]}`;
-
-    const pThai = name.match(/ประถมศึกษาปีที่\s*(\d)(?:[–-](\d))?/);
-    if (pThai) return pThai[2] ? `ป.${pThai[1]}-${pThai[2]}` : `ป.${pThai[1]}`;
-
-    const aThai = name.match(/อนุบาล\s*(\d)(?:[–-](\d))?/);
-    if (aThai) return aThai[2] ? `อ.${aThai[1]}-${aThai[2]}` : `อ.${aThai[1]}`;
-
-    const enMatch = name.match(/(Nursery|FS\d|KG\d|Reception|Year\s*\d+(-\d+)?|Grade\s*\d+(-\d+)?|K\d)/i);
-    if (enMatch) {
-      return enMatch[0].replace(/Year\s*/i, "Y").replace(/Grade\s*/i, "G");
-    }
-    return `Y${idx + 1}`;
-  };
-
-  // Helper to format full grade title (ONLY full names, no "ม.1-ม.3" abbreviations before full name)
-  // Example: "มัธยมศึกษาปีที่ 1–3 (Years 7–9)", "ประถมศึกษาปีที่ 1–2 (Years 1–2)", "อนุบาล 1 (Foundation Stage 1)"
-  const formatFullGradeTitle = (g?: { display_name?: string | null; grade_level?: string | null } | null): string => {
-    if (!g) return "";
-    const raw = (g.display_name || g.grade_level || "").trim();
-    if (!raw) return "";
-    
-    // Extract English curriculum part in parenthesis if exists, or fallback to grade_level
-    let enPart = "";
-    const parenMatch = raw.match(/\(([^)]+)\)/);
-    if (parenMatch) {
-      enPart = parenMatch[1].trim();
-    } else if (g.grade_level && g.grade_level !== raw) {
-      enPart = g.grade_level.trim();
-    }
-
-    // Expand abbreviations in English part
-    const expandEn = (str: string) => {
-      if (!str) return "";
-      return str
-        .replace(/\bFS1\b/gi, "Foundation Stage 1")
-        .replace(/\bFS2\b/gi, "Foundation Stage 2")
-        .replace(/\bPre-?K\s*1\b/gi, "Pre-Kindergarten 1")
-        .replace(/\bPre-?K\s*2\b/gi, "Pre-Kindergarten 2")
-        .replace(/\bPre-?K\b/gi, "Pre-Kindergarten")
-        .replace(/\bKG\s*1\b/gi, "Kindergarten 1")
-        .replace(/\bKG\s*2\b/gi, "Kindergarten 2")
-        .replace(/\bKG\b/gi, "Kindergarten")
-        .replace(/\bEY1\b/gi, "Early Years 1")
-        .replace(/\bEY2\b/gi, "Early Years 2")
-        .replace(/\bRec\b/gi, "Reception");
-    };
-
-    enPart = expandEn(enPart);
-
-    // Strip parentheses for Thai part
-    let thaiPart = raw.replace(/\s*\([^)]*\)/g, "").trim();
-
-    // Strip leading abbreviations like 'อ.1 ', 'ป.1–ป.2 ', 'ม.1–ม.3 ', 'ม.4 ', 'เตรียมอนุบาล–อ.3 ', 'ป.6–ม.2 '
-    thaiPart = thaiPart
-      .replace(/^เตรียมอนุบาล–อ\.\d\s*/i, "เตรียมอนุบาล – ")
-      .replace(/^อ\.\d(?:[–-]อ?\.\d)?\s*–?\s*ป\.\d\s*/i, "")
-      .replace(/^(?:อ\.|ป\.|ม\.)\d(?:[–-](?:อ\.|ป\.|ม\.)?\d)?\s*/i, "")
-      .trim();
-
-    if (thaiPart.includes("ประถม ") || thaiPart.includes("มัธยม ")) {
-      thaiPart = thaiPart
-        .replace(/ประถม\s*(\d)/g, "ประถมศึกษาปีที่ $1")
-        .replace(/มัธยม\s*(\d)/g, "มัธยมศึกษาปีที่ $1");
-    }
-
-    // If thaiPart is empty or just numbers or doesn't have Thai words, reconstruct from raw
-    if (!thaiPart || !/(มัธยมศึกษา|ประถมศึกษา|อนุบาล|เตรียมอนุบาล)/.test(thaiPart)) {
-      if (/เตรียมอนุบาล/i.test(raw)) {
-        thaiPart = "เตรียมอนุบาล";
-      } else if (/อ\.(\d)(?:[–-]อ?\.?(\d))?/.test(raw)) {
-        const m = raw.match(/อ\.(\d)(?:[–-]อ?\.?(\d))?/);
-        thaiPart = m ? (m[2] ? `อนุบาล ${m[1]}–${m[2]}` : `อนุบาล ${m[1]}`) : "";
-      } else if (/ป\.(\d)(?:[–-]ป?\.?(\d))?/.test(raw)) {
-        const m = raw.match(/ป\.(\d)(?:[–-]ป?\.?(\d))?/);
-        thaiPart = m ? (m[2] ? `ประถมศึกษาปีที่ ${m[1]}–${m[2]}` : `ประถมศึกษาปีที่ ${m[1]}`) : "";
-      } else if (/ม\.(\d)(?:[–-]ม?\.?(\d))?/.test(raw)) {
-        const m = raw.match(/ม\.(\d)(?:[–-]ม?\.?(\d))?/);
-        thaiPart = m ? (m[2] ? `มัธยมศึกษาปีที่ ${m[1]}–${m[2]}` : `มัธยมศึกษาปีที่ ${m[1]}`) : "";
-      } else if (/Nursery/i.test(raw)) {
-        thaiPart = "เตรียมอนุบาล";
-      } else if (/Year\s*(\d+)(?:[–-](\d+))?/i.test(raw)) {
-        const ym = raw.match(/Year\s*(\d+)(?:[–-](\d+))?/i);
-        if (ym) {
-          const yStart = parseInt(ym[1], 10);
-          const yEnd = ym[2] ? parseInt(ym[2], 10) : null;
-          if (yStart <= 2 && (!yEnd || yEnd <= 2)) {
-            thaiPart = yEnd ? "ประถมศึกษาปีที่ 1–2" : `ประถมศึกษาปีที่ ${yStart}`;
-          } else if (yStart <= 6) {
-            thaiPart = yEnd ? `ประถมศึกษาปีที่ ${yStart}–${yEnd}` : `ประถมศึกษาปีที่ ${yStart}`;
-          } else {
-            const mStart = yStart - 6;
-            const mEnd = yEnd ? yEnd - 6 : null;
-            thaiPart = mEnd ? `มัธยมศึกษาปีที่ ${mStart}–${mEnd}` : `มัธยมศึกษาปีที่ ${mStart}`;
-          }
-        }
-      } else if (/Grade\s*(\d+)(?:[–-](\d+))?/i.test(raw)) {
-        const gm = raw.match(/Grade\s*(\d+)(?:[–-](\d+))?/i);
-        if (gm) {
-          const gStart = parseInt(gm[1], 10);
-          const gEnd = gm[2] ? parseInt(gm[2], 10) : null;
-          if (gStart <= 6) {
-            thaiPart = gEnd ? `ประถมศึกษาปีที่ ${gStart}–${gEnd}` : `ประถมศึกษาปีที่ ${gStart}`;
-          } else {
-            const mStart = gStart - 6;
-            const mEnd = gEnd ? gEnd - 6 : null;
-            thaiPart = mEnd ? `มัธยมศึกษาปีที่ ${mStart}–${mEnd}` : `มัธยมศึกษาปีที่ ${mStart}`;
-          }
-        }
-      } else {
-        thaiPart = raw.replace(/\s*\([^)]*\)/g, "").trim();
-      }
-    }
-
-    return enPart ? `${thaiPart} (${enPart})` : thaiPart;
+  // "ป.1 · Year 2": the Thai grade, then the school's own name for it
+  const gradeName = (g: ScrapedTuitionGrade) => {
+    const own = UNNAMED_GRADES[g.grade_level] ?? g.grade_level;
+    return g.order_start == null ? own : `${thaiGrade(g.order_start)} · ${own}`;
   };
 
   // Entrance fees for a first and a later child, when the school publishes both with amounts
@@ -363,35 +147,51 @@ export function CostCalculatorPage({
     );
   }, [schoolsData, searchQuery]);
 
-  // When starting grade changes, clamp duration to remaining years
-  const handleStartingGradeChange = (newIdx: number) => {
-    const newMaxYears = Math.max(1, grades.length - newIdx);
-    setCalcState((prev) => ({
-      ...prev,
-      startingGradeIndex: newIdx,
-      durationYears: Math.min(prev.durationYears, newMaxYears),
-    }));
+  // The picked range, cut to this school's grades: right after switching schools the state still holds the last one's
+  const lastIdx = Math.max(0, grades.length - 1);
+  const startIdx = Math.min(calcState.startingGradeIndex, lastIdx);
+  const endIdx = multiYear ? Math.min(startIdx + calcState.durationYears - 1, lastIdx) : startIdx;
+  const years = endIdx - startIdx + 1;
+  // Neighbouring grades at one price make one line of the price list; the picked range starts and ends its own lines
+  const priceLines: { from: number; to: number; picked: boolean }[] = [];
+  grades.forEach((g, i) => {
+    const picked = i >= startIdx && i <= endIdx;
+    const last = priceLines[priceLines.length - 1];
+    if (last && last.picked === picked && grades[last.to].annual_thb === g.annual_thb) last.to = i;
+    else priceLines.push({ from: i, to: i, picked });
+  });
+  const lineNames = ({ from, to }: { from: number; to: number }) => {
+    const span = (a: string, b: string) => (a === b ? a : `${a} – ${b}`);
+    return {
+      thai: span(thaiGrade(grades[from].order_start!), thaiGrade(grades[to].order_start!)),
+      own: span(grades[from].grade_level, grades[to].grade_level),
+    };
   };
 
-  // Update startingGradeIndex and duration bounds if school changes
-  useEffect(() => {
-    if (!currentSchool) return;
-    const validStartIndex = Math.min(calcState.startingGradeIndex, Math.max(0, grades.length - 1));
-    const validMaxYears = Math.max(1, grades.length - validStartIndex);
+  // A new start keeps the last grade picked, unless the start moves past it
+  const setRange = (start: number, end: number) =>
     setCalcState((prev) => ({
       ...prev,
-      startingGradeIndex: validStartIndex,
-      durationYears: Math.min(prev.durationYears, validMaxYears),
+      startingGradeIndex: start,
+      durationYears: multiYear ? Math.max(1, end - start + 1) : 1,
+    }));
+
+  // Another school starts over: the same position is another grade there
+  useEffect(() => {
+    if (!currentSchool) return;
+    setCalcState({
+      startingGradeIndex: 0,
+      durationYears: multiYear ? Math.max(1, grades.length) : 1,
       childTier: "first_child",
       selectedAddonIndexes: [],
-    }));
+    });
   }, [selectedSchoolIndex, currentSchool, grades.length]);
 
   // Calculate costs deterministically
   const results = useMemo(() => {
     if (!currentSchool) return null;
-    return calculateSchoolCosts(currentSchool, calcState);
-  }, [currentSchool, calcState]);
+    return calculateSchoolCosts(currentSchool, { ...calcState, startingGradeIndex: startIdx, durationYears: years });
+  }, [currentSchool, calcState, startIdx, years]);
 
   const handleShare = async () => {
     // the school picked in the dropdown, not the one the page was opened with (the hash isn't updated)
@@ -575,7 +375,7 @@ export function CostCalculatorPage({
                         </span>
                         <span>·</span>
                         <span className="text-warm-charcoal/60">
-                          {grades.length} ชั้นปี
+                          {multiYear ? `${grades.length} ชั้นปี` : `${grades.length} ราคา`}
                         </span>
                         {currentSchool.page_scraped && (
                           <>
@@ -595,12 +395,12 @@ export function CostCalculatorPage({
                       {schoolStages.length > 0 && (
                         <div className="flex flex-wrap items-center gap-1.5 mt-2">
                           <span className="text-[10px] text-warm-charcoal/50 font-medium">ระดับที่เปิดสอน:</span>
-                          {schoolStages.map((stage) => (
+                          {schoolStages.map(({ title }) => (
                             <span
-                              key={stage}
+                              key={title}
                               className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-warm-cream border border-warm-accent text-warm-charcoal"
                             >
-                              {stage}
+                              {title}
                             </span>
                           ))}
                         </div>
@@ -619,325 +419,149 @@ export function CostCalculatorPage({
 
             {/* 2. Educational Journey (Option 3: Interactive Timeline Only) */}
             <div className="p-6 rounded-3xl border border-warm-accent bg-warm-cream shadow-xs">
-              <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-                <div className="flex items-center gap-2">
-                  <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-warm-card text-warm-bronze border border-warm-accent">
-                    <Clock className="size-4" />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-warm-charcoal uppercase tracking-wider">
-                      2. ช่วงชั้นที่จะเรียน
-                    </h3>
-                    <span className="text-[11px] text-warm-charcoal/60">
-                      กดเลือกช่วงชั้นหรือชั้นปีบนไทม์ไลน์
-                      {currentSchool && (() => {
-                        const y = feeYearText(currentSchool.fee_academic_year, currentSchool.collected_at);
-                        return (
-                          <span className={y.old ? "text-amber-700" : undefined}>
-                            {` · ค่าเทอม${y.text}`}
-                            {y.old && " · ปีนี้ผ่านไปแล้ว อาจไม่ใช่ราคาปัจจุบัน"}
-                          </span>
-                        );
-                      })()}
-                    </span>
-                  </div>
+              <div className="flex items-start gap-2 mb-5">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-warm-card text-warm-bronze border border-warm-accent">
+                  <Clock className="size-4" />
                 </div>
-
-                {/* Starting Grade Selector Dropdown */}
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-warm-charcoal/70 shrink-0">
-                    เริ่มเข้าเรียนชั้น:
-                  </span>
-                  <select
-                    disabled={!currentSchool}
-                    value={calcState.startingGradeIndex}
-                    onChange={(e) => handleStartingGradeChange(Number(e.target.value))}
-                    className="rounded-xl border border-warm-accent bg-warm-card px-3 py-1.5 text-xs font-bold text-warm-charcoal focus:border-warm-bronze focus:outline-none transition-colors cursor-pointer disabled:opacity-50 shadow-2xs"
-                  >
-                    {grades.length > 0 ? (
-                      grades.map((g, idx) => (
-                        <option key={idx} value={idx}>
-                          {formatFullGradeTitle(g)}
-                        </option>
-                      ))
-                    ) : (
-                      <option value={0}>— กรุณาเลือกโรงเรียนก่อน —</option>
-                    )}
-                  </select>
-                </div>
-              </div>
-
-              {/* ── UNIFIED OPTION 3 TIMELINE CARD ───────────────────────────────── */}
-              <div className="p-4 sm:p-5 rounded-2xl bg-warm-card border border-warm-accent shadow-2xs">
-                {/* 1. Connected 4 Stage Header Blocks (Early Years / Primary / Lower Sec / Upper Sec) */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-2xl bg-warm-cream border border-warm-accent/70 mb-5">
-                  {stageMilestones.map((stage) => {
-                    const isAvailable = stage.endIdx >= 0;
-                    const isBeforeStart = stage.endIdx < calcState.startingGradeIndex;
-                    const isCurrentEnd = calcState.startingGradeIndex + calcState.durationYears - 1 === stage.endIdx;
-                    const stageStartIdx = stage.startIdx;
-                    const currentStart = calcState.startingGradeIndex;
-                    const currentEnd = calcState.startingGradeIndex + calcState.durationYears - 1;
-                    const isOverlap = isAvailable && currentEnd >= stageStartIdx && currentStart <= stage.endIdx;
-
+                <div>
+                  <h3 className="text-sm font-bold text-warm-charcoal uppercase tracking-wider">2. ช่วงชั้นที่จะเรียน</h3>
+                  {currentSchool && (() => {
+                    const y = feeYearText(currentSchool.fee_academic_year, currentSchool.collected_at);
                     return (
-                      <button
-                        key={stage.id}
-                        type="button"
-                        disabled={!isAvailable}
-                        onClick={() => {
-                          if (isBeforeStart) {
-                            handleStartingGradeChange(stageStartIdx);
-                            setCalcState((p) => ({ ...p, durationYears: stage.endIdx - stageStartIdx + 1 }));
-                          } else {
-                            setCalcState((p) => ({ ...p, durationYears: stage.endIdx - p.startingGradeIndex + 1 }));
-                          }
-                        }}
-                        className={`p-2.5 sm:p-3 rounded-xl text-left transition-all cursor-pointer flex flex-col justify-between gap-1 relative ${
-                          !isAvailable
-                            ? "opacity-35 cursor-not-allowed"
-                            : isCurrentEnd
-                            ? "bg-warm-bronze text-white shadow-xs font-bold"
-                            : isOverlap
-                            ? "bg-warm-bronze/15 text-warm-charcoal border border-warm-bronze/40 font-semibold"
-                            : "hover:bg-warm-card text-warm-charcoal/70"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className={`text-[11px] font-bold ${
-                            isCurrentEnd ? "text-white/80" : "text-warm-charcoal/50"
-                          }`}>
-                            {stage.stageNum}
-                          </span>
-                          {isCurrentEnd && (
-                            <span className="flex size-3.5 rounded-full bg-white text-warm-bronze items-center justify-center shadow-2xs font-bold">
-                              <Check className="size-2.5 stroke-[3]" />
-                            </span>
-                          )}
-                        </div>
-                        <div>
-                          <div className={`text-xs font-bold leading-tight ${
-                            isCurrentEnd ? "text-white" : "text-warm-charcoal"
-                          }`}>
-                            {stage.title}
-                          </div>
-                          <div className={`text-[10px] truncate mt-0.5 ${
-                            isCurrentEnd ? "text-white/80" : "text-warm-charcoal/60"
-                          }`}>
-                            {stage.subtitle}
-                          </div>
-                        </div>
-                      </button>
+                      <p className={`mt-0.5 text-[11px] ${y.old ? "text-amber-700" : "text-warm-charcoal/60"}`}>
+                        ค่าเทอม{y.text}
+                        {y.old && " · ปีนี้ผ่านไปแล้ว อาจไม่ใช่ราคาปัจจุบัน"}
+                      </p>
                     );
-                  })}
-                </div>
-
-                {/* 2. Horizontal Timeline Track Line with Circular Grade Nodes */}
-                {/* Every node gets an equal share of the row; a school with many grades scrolls sideways
-                    on a narrow screen instead of pushing the last nodes past the edge */}
-                <div className="relative pt-7 pb-3 overflow-x-auto">
-                  <div className="relative flex items-center" style={{ minWidth: grades.length * 34 }}>
-                    {/* Background line from the first node's centre to the last one's */}
-                    <div
-                      className="absolute top-1/2 -translate-y-1/2 h-1.5 bg-warm-accent rounded-full -z-0"
-                      style={{ left: `${50 / grades.length}%`, right: `${50 / grades.length}%` }}
-                    />
-
-                    {/* Active highlighted line portion */}
-                    {grades.length > 1 && (
-                      <div
-                        className="absolute top-1/2 -translate-y-1/2 h-1.5 bg-warm-bronze rounded-full transition-all duration-200 -z-0"
-                        style={{
-                          left: `${((calcState.startingGradeIndex + 0.5) / grades.length) * 100}%`,
-                          width: `${(Math.min(calcState.durationYears - 1, grades.length - 1 - calcState.startingGradeIndex) / grades.length) * 100}%`,
-                        }}
-                      />
-                    )}
-
-                    {/* Grade Nodes */}
-                    {grades.map((g, idx) => {
-                      const isStart = idx === calcState.startingGradeIndex;
-                      const isEnd = idx === calcState.startingGradeIndex + calcState.durationYears - 1;
-                      const isCovered = idx >= calcState.startingGradeIndex && idx <= calcState.startingGradeIndex + calcState.durationYears - 1;
-                      const shortLabel = getGradeShortLabel(g, idx);
-
-                      return (
-                        <div
-                          key={idx}
-                          className="flex flex-1 min-w-0 flex-col items-center relative z-10 group"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (idx < calcState.startingGradeIndex) {
-                                handleStartingGradeChange(idx);
-                              } else {
-                                setCalcState((p) => ({ ...p, durationYears: idx - p.startingGradeIndex + 1 }));
-                              }
-                            }}
-                            title={`${g.display_name || g.grade_level}\nค่าเทอม: ${formatCurrency(g.annual_thb)}/ปี`}
-                            className={`size-7 sm:size-8 rounded-full flex items-center justify-center transition-all cursor-pointer text-[10px] font-bold ${
-                              isStart || isEnd
-                                ? "bg-warm-bronze text-white shadow-md ring-4 ring-warm-bronze/30 scale-110"
-                                : isCovered
-                                ? "bg-warm-bronze text-white ring-2 ring-warm-card"
-                                : "bg-warm-card text-warm-charcoal/60 border-2 border-warm-accent hover:border-warm-bronze hover:scale-105"
-                            }`}
-                          >
-                            {isStart ? (
-                              <Check className="size-3.5 stroke-[3]" />
-                            ) : isEnd ? (
-                              <span className="size-2 bg-white rounded-full" />
-                            ) : isCovered ? (
-                              <span className="size-1.5 bg-white rounded-full" />
-                            ) : (
-                              <span className="text-[9px] font-semibold">{idx + 1}</span>
-                            )}
-                          </button>
-
-                          {/* Node Label Below */}
-                          <span
-                            onClick={() => {
-                              if (idx < calcState.startingGradeIndex) {
-                                handleStartingGradeChange(idx);
-                              } else {
-                                setCalcState((p) => ({ ...p, durationYears: idx - p.startingGradeIndex + 1 }));
-                              }
-                            }}
-                            className={`text-[10px] sm:text-[11px] font-bold mt-2 cursor-pointer transition-colors ${
-                              isStart || isEnd
-                                ? "text-warm-bronze font-black"
-                                : isCovered
-                                ? "text-warm-charcoal"
-                                : "text-warm-charcoal/40 group-hover:text-warm-charcoal"
-                            }`}
-                          >
-                            {shortLabel}
-                          </span>
-
-                          {/* Start / Target Pin Tag */}
-                          {isStart && (
-                            <span className="absolute -top-6 px-1.5 py-0.5 rounded-full bg-warm-charcoal text-white text-[8px] font-bold tracking-tight whitespace-nowrap shadow-xs">
-                              เริ่ม
-                            </span>
-                          )}
-                          {isEnd && (
-                            <span className="absolute -top-6 px-1.5 py-0.5 rounded-full bg-warm-bronze text-white text-[8px] font-bold tracking-tight whitespace-nowrap shadow-xs">
-                              เป้าหมาย
-                            </span>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* 3. Selected Summary Footer Line */}
-                <div className="mt-4 pt-3 border-t border-warm-accent/60 flex flex-wrap items-center justify-between gap-3 text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="text-warm-charcoal/60 font-medium">ช่วงการศึกษาที่เลือก:</span>
-                    <strong className="text-warm-bronze font-bold text-sm">
-                      {formatFullGradeTitle(grades[calcState.startingGradeIndex])}
-                    </strong>
-                    <span className="text-warm-charcoal/40 font-bold">➔</span>
-                    <strong className="text-warm-charcoal font-bold text-sm">
-                      {formatFullGradeTitle(grades[Math.min(calcState.startingGradeIndex + calcState.durationYears - 1, grades.length - 1)])}
-                    </strong>
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    <Badge className="bg-warm-bronze text-white px-3 py-1 rounded-full font-bold text-xs shadow-2xs">
-                      {calcState.durationYears} ปี
-                    </Badge>
-                    <span className="text-[11px] text-warm-charcoal/60 hidden sm:inline">
-                      (ค่าเทอมปีแรก {formatCurrency(grades[calcState.startingGradeIndex]?.annual_thb || 0)})
-                    </span>
-                  </div>
+                  })()}
                 </div>
               </div>
 
-              {/* Standardized Grade Fee Schedule Toggle */}
-              {currentSchool && grades.length > 0 && (
-                <div className="mt-5 pt-4 border-t border-warm-accent/50">
-                  <div className="flex items-center justify-between">
-                    <button
-                      type="button"
-                      onClick={() => setShowTuitionTiers(!showTuitionTiers)}
-                      className="inline-flex items-center gap-2 text-xs font-bold text-warm-bronze hover:underline cursor-pointer"
-                    >
-                      <GraduationCap className="size-4" />
-                      <span>
-                        {showTuitionTiers ? "ซ่อนค่าเทอมรายชั้น" : "ดูค่าเทอมทุกชั้น"} ({grades.length} ชั้นปี)
-                      </span>
-                      {showTuitionTiers ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
-                    </button>
-                  </div>
-
-                  {showTuitionTiers && (
-                    <div className="mt-3 overflow-hidden rounded-2xl border border-warm-accent bg-warm-bg/60 shadow-inner">
-                      <div className="overflow-x-auto max-h-72 overflow-y-auto">
-                        <table className="w-full text-left text-xs">
-                          <thead className="sticky top-0 bg-warm-card border-b border-warm-accent text-[11px] text-warm-charcoal/70 z-10">
-                            <tr>
-                              <th className="py-2.5 px-3 font-semibold">ชั้น (เทียบระบบไทย)</th>
-                              <th className="py-2.5 px-3 font-semibold">ชื่อชั้นของโรงเรียน</th>
-                              <th className="py-2.5 px-3 font-semibold text-right">ค่าเทอม/ปี</th>
-                              <th className="py-2.5 px-3 font-semibold text-center">เลือกคำนวณ</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-warm-accent/40 bg-warm-cream/30">
-                            {grades.map((g, idx) => {
-                              const isSelected = calcState.startingGradeIndex === idx;
-                              return (
-                                <tr
-                                  key={idx}
-                                  className={`transition-colors ${
-                                    isSelected
-                                      ? "bg-warm-bronze/10 font-bold"
-                                      : "hover:bg-warm-card/60"
-                                  }`}
-                                >
-                                  <td className="py-2 px-3">
-                                    <div className="flex items-center gap-1.5">
-                                      <span className="text-warm-charcoal font-semibold">
-                                        {formatFullGradeTitle(g)}
-                                      </span>
-                                      {isSelected && (
-                                        <Badge className="bg-warm-bronze text-white text-[9px] px-1.5 py-0 border-0">
-                                          เริ่มต้น
-                                        </Badge>
-                                      )}
-                                    </div>
-                                  </td>
-                                  <td className="py-2 px-3 text-warm-charcoal/60 text-[11px]">
-                                    {g.grade_level}
-                                  </td>
-                                  <td className="py-2 px-3 text-right font-bold text-warm-charcoal">
-                                    {formatCurrency(g.annual_thb)}
-                                  </td>
-                                  <td className="py-2 px-3 text-center">
-                                    <button
-                                      type="button"
-                                      onClick={() => handleStartingGradeChange(idx)}
-                                      className={`text-[10px] px-2.5 py-0.5 rounded-full border transition-all cursor-pointer font-medium ${
-                                        isSelected
-                                          ? "bg-warm-bronze text-white border-warm-bronze"
-                                          : "bg-warm-card text-warm-charcoal border-warm-accent hover:border-warm-bronze"
-                                      }`}
-                                    >
-                                      {isSelected ? "เลือกอยู่" : "เริ่มที่ชั้นนี้"}
-                                    </button>
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
+              {grades.length === 0 ? (
+                <p className="text-sm text-warm-charcoal/60">เลือกโรงเรียนก่อน</p>
+              ) : multiYear ? (
+                <>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <label className="block text-sm font-bold text-warm-charcoal">
+                      เข้าเรียนชั้น
+                      <select
+                        value={startIdx}
+                        onChange={(e) => setRange(Number(e.target.value), endIdx)}
+                        className="mt-1.5 block w-full cursor-pointer rounded-xl border border-warm-accent bg-white px-3 py-3 text-base font-semibold text-warm-charcoal focus:border-warm-bronze focus:outline-none focus:ring-2 focus:ring-warm-bronze/30 sm:text-sm"
+                      >
+                        {grades.map((g, i) => (
+                          <option key={i} value={i}>{gradeName(g)}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <div>
+                      <label className="block text-sm font-bold text-warm-charcoal">
+                        เรียนถึงชั้น
+                        <select
+                          value={endIdx}
+                          onChange={(e) => setRange(startIdx, Number(e.target.value))}
+                          className="mt-1.5 block w-full cursor-pointer rounded-xl border border-warm-accent bg-white px-3 py-3 text-base font-semibold text-warm-charcoal focus:border-warm-bronze focus:outline-none focus:ring-2 focus:ring-warm-bronze/30 sm:text-sm"
+                        >
+                          {grades.map((g, i) => i >= startIdx && (
+                            <option key={i} value={i}>{gradeName(g)}</option>
+                          ))}
+                        </select>
+                      </label>
+                      {/* The last grade of each stage: one tap for the box above */}
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {schoolStages.filter((st) => st.title !== "เตรียมอนุบาล" && st.endIdx >= startIdx).map(({ endIdx: end }) => (
+                          <button
+                            key={end}
+                            type="button"
+                            aria-label={`เรียนถึง ${thaiGrade(grades[end].order_start!)}`}
+                            aria-pressed={endIdx === end}
+                            onClick={() => setRange(startIdx, end)}
+                            className={`min-w-14 cursor-pointer rounded-full border px-3 py-2 text-xs font-semibold transition-colors sm:py-1.5 ${
+                              endIdx === end
+                                ? "border-warm-bronze bg-warm-bronze text-white"
+                                : "border-warm-accent bg-warm-cream text-warm-charcoal hover:border-warm-bronze"
+                            }`}
+                          >
+                            {thaiGrade(grades[end].order_start!)}
+                          </button>
+                        ))}
                       </div>
                     </div>
-                  )}
-                </div>
+                  </div>
+
+                  <table className="mt-6 w-full text-sm text-warm-charcoal">
+                    <thead>
+                      <tr className="border-b border-warm-accent text-xs text-warm-charcoal/70">
+                        <th scope="col" className="pb-2 pl-3 text-left font-semibold">ชั้น</th>
+                        <th scope="col" className="whitespace-nowrap pb-2 text-right font-semibold">ราคาต่อปี</th>
+                        <th scope="col" className="pb-2 pr-3 text-right font-semibold">รวม</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {priceLines.map((line) => {
+                        const lineYears = line.to - line.from + 1;
+                        const price = grades[line.from].annual_thb;
+                        const { thai, own } = lineNames(line);
+                        return (
+                          <tr key={line.from} className={`border-b border-warm-accent/50 align-top ${line.picked ? "bg-warm-card/70" : "text-warm-charcoal/60"}`}>
+                            <th scope="row" className={`border-l-4 py-2.5 pl-2 pr-2 text-left font-normal ${line.picked ? "border-l-warm-bronze" : "border-l-transparent"}`}>
+                              <span className={line.picked ? "font-bold" : ""}>{thai}</span>
+                              <span className="block text-xs text-warm-charcoal/60">{own}</span>
+                            </th>
+                            <td className="whitespace-nowrap py-2.5 text-right">
+                              {formatCurrency(price)}
+                              {line.picked && <span className="block text-xs text-warm-charcoal/60">× {lineYears} ปี</span>}
+                            </td>
+                            <td className="whitespace-nowrap py-2.5 pl-2 pr-3 text-right">
+                              {line.picked ? <span className="font-bold">{formatCurrency(price * lineYears)}</span> : <span className="text-xs">ไม่ได้เลือก</span>}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                    <tfoot>
+                      <tr>
+                        <th scope="row" colSpan={2} className="py-3 pl-3 text-left font-bold">ค่าเทอมรวม {years} ปี</th>
+                        <td className="whitespace-nowrap py-3 pr-3 text-right text-base font-extrabold">{formatCurrency(results?.totalTuitionTHB ?? 0)}</td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </>
+              ) : (
+                <fieldset>
+                  <legend className="mb-3 text-sm text-warm-charcoal/80">
+                    เว็บโรงเรียนไม่ได้แยกค่าเทอมเป็นรายชั้น จึงคิดให้ได้ครั้งละ 1 ปี
+                    {grades.length > 1 && " เลือกราคาที่ตรงกับลูก"}
+                  </legend>
+                  <div className="space-y-2">
+                    {grades.map((g, i) => (
+                      <label
+                        key={i}
+                        className={`flex cursor-pointer items-start gap-3 rounded-2xl border p-3.5 transition-colors ${
+                          i === startIdx ? "border-warm-bronze bg-warm-card" : "border-warm-accent hover:border-warm-bronze/50"
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="fee-row"
+                          checked={i === startIdx}
+                          onChange={() => setRange(i, i)}
+                          className="mt-0.5 size-4 shrink-0 cursor-pointer accent-warm-bronze"
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-sm font-semibold text-warm-charcoal">{UNNAMED_GRADES[g.grade_level] ?? g.grade_level}</span>
+                          {/* the scraper's own "(annual = ...)" working is not for parents */}
+                          {g.notes && <span className="mt-0.5 block text-xs text-warm-charcoal/60">{g.notes.replace(/\s*\(annual = [^)]*\)/, "")}</span>}
+                        </span>
+                        <span className="shrink-0 text-sm font-bold text-warm-charcoal">
+                          {formatCurrency(g.annual_thb)}<span className="text-xs font-normal text-warm-charcoal/60"> /ปี</span>
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
               )}
+
             </div>
 
             {/* 3. One-time admission fees */}
@@ -1016,6 +640,7 @@ export function CostCalculatorPage({
                   {availableAddons.map((addon) => {
                     const isChecked = calcState.selectedAddonIndexes.includes(addon.index);
                     const multiplier = getAddonAnnualMultiplier(addon);
+                    const cycleNote = addonCycleNote(addon);
                     const annualizedCost = multiplier === 0 ? addon.amount_thb : addon.amount_thb * multiplier;
 
                     return (
@@ -1052,13 +677,14 @@ export function CostCalculatorPage({
                         </div>
                         <div className="flex items-start justify-between text-[11px] text-warm-charcoal/60 pt-1 border-t border-warm-accent/40">
                           <span>
-                            {addon.notes || (multiplier === 0 ? "จ่ายครั้งเดียว" : "ตามรอบปีการศึกษา")}
+                            {addon.notes || (cycleNote ? "" : multiplier === 0 ? "จ่ายครั้งเดียว" : "ตามรอบปีการศึกษา")}
                           </span>
                           {multiplier > 1 && (
                             <span className="text-warm-bronze font-semibold shrink-0 ml-2">
                               ~{formatCurrency(annualizedCost)}/ปี
                             </span>
                           )}
+                          {cycleNote && <span className="text-warm-bronze font-semibold shrink-0 ml-2">{cycleNote}</span>}
                         </div>
                       </div>
                     );
@@ -1150,7 +776,7 @@ export function CostCalculatorPage({
               <div className="relative z-10 flex flex-col gap-5">
                 <div className="flex items-center justify-between">
                   <Badge className="bg-warm-bronze text-white text-xs px-2.5 py-0.5 border-0 rounded-full font-medium">
-                    รวม {calcState.durationYears} ปี
+                    รวม {years} ปี
                   </Badge>
                   <span className="text-xs text-white/60 font-medium line-clamp-1">
                     {currentSchool?.school_name || "ยังไม่ได้เลือกโรงเรียน"}
@@ -1162,7 +788,7 @@ export function CostCalculatorPage({
                     {results ? formatCurrency(results.totalJourneyCostTHB) : "฿0"}
                   </div>
                   <span className="text-xs text-white/60 mt-1 block">
-                    {currentSchool ? `${calcState.durationYears} ปีการศึกษา` : "เลือกโรงเรียนเพื่อเริ่มคำนวณ"}
+                    {currentSchool ? "ค่าเทอม ค่าแรกเข้า และบริการเสริมที่เลือก" : "เลือกโรงเรียนเพื่อเริ่มคำนวณ"}
                   </span>
                   {results && results.refundableDepositTHB > 0 && (
                     <span className="mt-1.5 block text-xs text-white/80">
@@ -1172,7 +798,8 @@ export function CostCalculatorPage({
                 </div>
 
                 {/* Sub Stats Grid */}
-                <div className="grid grid-cols-3 gap-2 pt-4 border-t border-white/10">
+                <div className={`grid gap-2 pt-4 border-t border-white/10 ${years > 1 ? "grid-cols-3" : "grid-cols-1"}`}>
+                  {years > 1 && (<>
                   <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
                     <span className="text-[10px] text-white/60 block uppercase font-medium">
                       ปีแรก
@@ -1190,6 +817,7 @@ export function CostCalculatorPage({
                       {results ? formatCurrency(results.averageAnnualCostTHB) : "฿0"}
                     </span>
                   </div>
+                  </>)}
 
                   <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
                     <span className="text-[10px] text-white/60 block uppercase font-medium">
@@ -1289,11 +917,13 @@ export function CostCalculatorPage({
                       </div>
                       <div className="text-right shrink-0">
                         <span className="font-bold text-warm-charcoal">
-                          {formatCurrency(item.totalAmountTHB)}
+                          {item.amountUnknown === "by_grade" ? "ขึ้นกับชั้น" : item.amountUnknown ? "ไม่มีข้อมูล" : formatCurrency(item.totalAmountTHB)}
                         </span>
-                        <span className="text-[10px] text-warm-charcoal/50 block">
-                          {item.isOneTime ? "ครั้งเดียว" : `${calcState.durationYears} ปี`}
-                        </span>
+                        {!item.amountUnknown && (
+                          <span className="text-[10px] text-warm-charcoal/50 block">
+                            {item.isOneTime ? "ครั้งเดียว" : `${years} ปี`}
+                          </span>
+                        )}
                       </div>
                     </div>
                   ))
@@ -1305,68 +935,33 @@ export function CostCalculatorPage({
               </div>
             </div>
 
-            {/* Year-by-Year Schedule Toggle Table */}
-            <div className="p-6 rounded-3xl border border-warm-accent bg-warm-cream shadow-xs">
-              <div
-                className="flex items-center justify-between cursor-pointer"
-                onClick={() => setShowYearlyTable(!showYearlyTable)}
-              >
-                <div className="flex items-center gap-2">
-                  <h3 className="text-sm font-bold text-warm-charcoal uppercase tracking-wider">
-                    รายปี
-                  </h3>
-                  <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-warm-accent">
-                    {calcState.durationYears} ปี
-                  </Badge>
-                </div>
-                <button className="text-warm-charcoal/60 hover:text-warm-bronze cursor-pointer">
-                  {showYearlyTable ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
-                </button>
-              </div>
-
-              {showYearlyTable && (
-                <div className="mt-4 divide-y divide-warm-accent/40 text-xs">
-                  {results && results.yearlySchedule.length > 0 ? (
-                    results.yearlySchedule.map((row) => (
-                      <div key={row.yearNumber} className="py-3">
-                        <div className="flex items-baseline gap-2">
-                          <span className="font-bold text-warm-bronze shrink-0">ปีที่ {row.yearNumber}</span>
-                          <span className="font-bold text-warm-charcoal">
-                            {formatFullGradeTitle({ display_name: row.displayName, grade_level: row.gradeLabel })}
+            {/* What to pay in each year, when there is more than one */}
+            {results && results.yearlySchedule.length > 1 && (
+              <details className="group rounded-3xl border border-warm-accent bg-warm-cream p-6 shadow-xs">
+                <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-bold text-warm-charcoal [&::-webkit-details-marker]:hidden">
+                  ยอดที่ต้องจ่ายแต่ละปี
+                  <ChevronDown className="size-4 text-warm-charcoal/60 transition-transform group-open:rotate-180" aria-hidden />
+                </summary>
+                <ol className="mt-3 divide-y divide-warm-accent/50 text-sm">
+                  {results.yearlySchedule.map((row, i) => (
+                    <li key={row.yearNumber} className="flex items-start justify-between gap-3 py-2.5">
+                      <span>
+                        <span className="text-warm-charcoal/60">ปีที่ {row.yearNumber}</span>{" "}
+                        <span className="font-semibold">{thaiGrade(grades[startIdx + i].order_start!)}</span>
+                        {row.oneTimeTHB + row.addonsTHB > 0 && (
+                          <span className="block text-xs text-warm-charcoal/60">
+                            ค่าเทอม {formatCurrency(row.tuitionTHB)}
+                            {row.oneTimeTHB > 0 && ` + จ่ายครั้งเดียว ${formatCurrency(row.oneTimeTHB)}`}
+                            {row.addonsTHB > 0 && ` + บริการเสริม ${formatCurrency(row.addonsTHB)}`}
                           </span>
-                        </div>
-                        {row.displayName && row.displayName !== row.gradeLabel && (
-                          <div className="text-[10px] text-warm-charcoal/50 mt-0.5">หลักสูตร: {row.gradeLabel}</div>
                         )}
-                        <dl className="mt-2 grid grid-cols-3 gap-2 text-[11px]">
-                          <div>
-                            <dt className="text-warm-charcoal/50">ค่าเทอม</dt>
-                            <dd className="font-medium text-warm-charcoal/80">{formatCurrency(row.tuitionTHB)}</dd>
-                          </div>
-                          <div>
-                            <dt className="text-warm-charcoal/50">แรกเข้าและบริการเสริม</dt>
-                            <dd className="font-medium text-warm-charcoal/80">
-                              {formatCurrency(row.addonsTHB + row.oneTimeTHB)}
-                              {row.oneTimeTHB > 0 && (
-                                <span className="inline-block whitespace-nowrap text-[9px] text-warm-bronze bg-warm-card px-1 py-0.5 rounded ml-1 border border-warm-accent">
-                                  +แรกเข้า
-                                </span>
-                              )}
-                            </dd>
-                          </div>
-                          <div className="text-right">
-                            <dt className="text-warm-charcoal/50">ยอดรวม</dt>
-                            <dd className="font-bold text-warm-charcoal">{formatCurrency(row.totalTHB)}</dd>
-                          </div>
-                        </dl>
-                      </div>
-                    ))
-                  ) : (
-                    <div className="py-6 text-center text-warm-charcoal/50">ยังไม่มีข้อมูล</div>
-                  )}
-                </div>
-              )}
-            </div>
+                      </span>
+                      <span className="shrink-0 font-bold">{formatCurrency(row.totalTHB)}</span>
+                    </li>
+                  ))}
+                </ol>
+              </details>
+            )}
           </div>
         </div>
       </div>
@@ -1375,7 +970,7 @@ export function CostCalculatorPage({
       <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-warm-charcoal/95 backdrop-blur-md text-white border-t border-white/10 p-3 px-4 shadow-2xl flex items-center justify-between">
         <div>
           <span className="text-[10px] text-white/60 uppercase font-semibold block">
-            รวม {calcState.durationYears} ปี
+            รวม {years} ปี
           </span>
           <span className="text-base font-extrabold text-white">
             {results ? formatCurrency(results.totalJourneyCostTHB) : "฿0"}
