@@ -222,8 +222,9 @@ export function mapSupabaseToDomainDetail(
   record: SupabaseSchoolRecord,
   school: School
 ): SchoolDetail {
+  // Stored as the source gives it: nearly all in CE, a few already in Buddhist years
   const founded = record.year_established
-    ? String(record.year_established)
+    ? `พ.ศ. ${record.year_established > 2400 ? record.year_established : record.year_established + 543}`
     : "ไม่มีข้อมูล";
   const students = record.student_count
     ? `${baht(record.student_count)} คน`
