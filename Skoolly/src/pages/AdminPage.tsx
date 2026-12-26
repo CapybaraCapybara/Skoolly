@@ -1225,7 +1225,7 @@ export function AdminPage({
               {activeTab === "verify" && (
                 <div className="bg-warm-cream border border-warm-accent rounded-[2rem] p-6 sm:p-8 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <p className="text-sm text-warm-charcoal/70">
-                    เปิดเว็บไซต์ของแต่ละโรงเรียน แก้ URL และกดรับรอง ผลจะบันทึกลง Supabase และ reference/schoolAndURL.txt
+                    ระบบหาลิงก์และขึ้นเว็บให้เอง เข้ามาแก้เฉพาะแห่งที่ลิงก์ผิด ลิงก์ที่แก้แล้วระบบจะไม่เปลี่ยน
                   </p>
                   <button
                     type="button"

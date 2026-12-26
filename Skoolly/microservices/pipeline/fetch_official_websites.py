@@ -1,6 +1,6 @@
 """
 fetch_official_websites.py
-ขั้น "ค้นหา Website": ระบบตัดสินเว็บไซต์ทางการของแต่ละโรงเรียนเอง ไม่อ่านรายชื่อที่คนพิมพ์ไว้ (schoolAndURL.txt)
+ขั้น "ค้นหา Website": ระบบตัดสินเว็บไซต์ทางการของแต่ละโรงเรียนเอง
 
 ลำดับ (สูง -> ต่ำ):
 
@@ -80,6 +80,7 @@ GENERIC_WORDS = {
 }
 
 SELF_REPORTED = (("isat_website", "ISAT"), ("opec_website", "OPEC Profile"))
+ADMIN_SOURCES = ("Manual Edit", "Admin Verified")   # website_source of a link an admin set; no run replaces it
 NO_WEBSITE = "No Official Website"   # website_source of every school left without a link
 ALIVE = ("ok", "blocked", "chain", "busy", "cert")   # the site is there even when a script cannot read it
 SHARED_HOSTS = ("wixsite.com", "wordpress.com", "blogspot.com", "weebly.com")
@@ -148,7 +149,7 @@ def _read_registry():
         url = (r["official_website_url"] or "").strip().rstrip('/')
         if url:
             current_links[code] = url
-            if r["website_source"] in ("Manual Edit", "Admin Verified"):   # the label a run gives a hand-set link
+            if r["website_source"] in ADMIN_SOURCES:
                 admin_links[code] = url
     for r in fixed:
         admin_links[str(r["school_code"]).strip()] = (r["website_url"] or "").strip().rstrip('/')

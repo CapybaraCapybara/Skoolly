@@ -7,7 +7,6 @@ import {
   ExternalLink,
   Search,
   RefreshCw,
-  Check,
   Edit2,
   ShieldCheck,
   Loader2,
@@ -16,7 +15,7 @@ import {
   School,
   ArrowRight,
 } from "lucide-react";
-import type { WebsiteRegistryItem, WebsiteRegistryResponse, WebsiteHealthState } from "@/types/admin";
+import type { WebsiteRegistryResponse, WebsiteHealthState } from "@/types/admin";
 import {
   getWebsiteRegistry,
   verifySchoolWebsite,
@@ -30,7 +29,16 @@ interface AdminUrlVerificationModalProps {
   onDataChanged?: () => void;
 }
 
-type FilterTab = "all" | "verified" | "broken" | "pending" | "missing";
+type FilterTab = "all" | "locked" | "auto" | "broken" | "missing";
+
+// website_source labels (fetch_official_websites); two sources that agree are joined with " + "
+const SOURCE_LABELS: Record<string, string> = {
+  "OPEC Profile": "สช.",
+  "Previous Link": "ลิงก์เดิม",
+  "Domain Guess": "เดาจากชื่อ",
+  "Verified Official Registry": "ข้อมูลชุดแรก",
+};
+const sourceLabel = (source: string) => source.split(" + ").map((s) => SOURCE_LABELS[s] ?? s).join(" + ");
 
 export function AdminUrlVerificationModal({
   isOpen,
@@ -120,32 +128,13 @@ export function AdminUrlVerificationModal({
     };
   }, [isOpen, healthCheckState?.is_running, loadData, onDataChanged]);
 
-  // Handle single URL verify
-  const handleVerify = async (item: WebsiteRegistryItem) => {
-    if (!item.website) {
-      showMsg("ยังไม่มี URL จึงรับรองไม่ได้", "error");
-      return;
-    }
-    setActionLoadingCode(item.school_code);
-    try {
-      await verifySchoolWebsite(item.school_code, item.website, true, item.version_id);
-      showMsg(`รับรองเว็บไซต์ของ ${item.school_name_th} แล้ว`);
-      await loadData();
-      if (onDataChanged) onDataChanged();
-    } catch (err: any) {
-      showMsg(err.message || "เกิดข้อผิดพลาดในการรับรอง", "error");
-    } finally {
-      setActionLoadingCode(null);
-    }
-  };
-
   // Handle single URL edit submit
   const handleSaveEdit = async (schoolCode: string) => {
     setActionLoadingCode(schoolCode);
     try {
       const item = data?.items.find((i) => i.school_code === schoolCode);
       await verifySchoolWebsite(schoolCode, editUrlValue.trim(), true, item?.version_id);
-      showMsg(`บันทึกและรับรอง URL ของ ${schoolCode} แล้ว`);
+      showMsg(`บันทึก URL ของ ${schoolCode} แล้ว`);
       setEditingCode(null);
       setEditUrlValue("");
       await loadData();
@@ -162,14 +151,14 @@ export function AdminUrlVerificationModal({
     if (!data?.items) return [];
     let list = data.items;
 
-    if (activeTab === "verified") {
-      list = list.filter((i) => i.status === "verified");
+    if (activeTab === "locked") {
+      list = list.filter((i) => i.website && i.is_locked);
+    } else if (activeTab === "auto") {
+      list = list.filter((i) => i.website && !i.is_locked);
     } else if (activeTab === "broken") {
       list = list.filter((i) => i.is_broken);
-    } else if (activeTab === "pending") {
-      list = list.filter((i) => i.status === "opec" || i.status === "probed");
     } else if (activeTab === "missing") {
-      list = list.filter((i) => i.status === "missing");
+      list = list.filter((i) => !i.website);
     }
 
     if (search.trim()) {
@@ -186,11 +175,6 @@ export function AdminUrlVerificationModal({
 
     return list;
   }, [data, activeTab, search]);
-
-  const pendingCount = useMemo(() => {
-    if (!data) return 0;
-    return (data.opec_count ?? 0) + (data.probed_count ?? 0);
-  }, [data]);
 
   if (!isOpen) return null;
 
@@ -215,7 +199,7 @@ export function AdminUrlVerificationModal({
                 </h2>
               </div>
               <p className="text-xs text-[#78716c] mt-0.5">
-                ผลที่รับรองแล้วเก็บถาวร ไม่หายเมื่อ scrape ใหม่
+                ระบบหาลิงก์และขึ้นเว็บให้เอง ลิงก์ที่แอดมินแก้ไขระบบจะไม่เปลี่ยน
               </p>
             </div>
           </div>
@@ -323,17 +307,17 @@ export function AdminUrlVerificationModal({
               </div>
             </div>
 
-            {/* Card 2: Verified Official */}
+            {/* Card 2: Locked by an admin */}
             <div className="p-4 bg-white rounded-2xl border border-warm-accent shadow-xs">
               <div className="flex items-center justify-between text-xs text-stone-500 font-medium">
-                <span>รับรองทางการแล้ว</span>
-                <ShieldCheck className="w-4 h-4 text-[#456ca6]" />
+                <span>แอดมินแก้ไข</span>
+                <Edit2 className="w-4 h-4 text-[#456ca6]" />
               </div>
               <div className="text-2xl font-bold text-[#456ca6] tracking-tight mt-1.5">
-                {data?.verified_count ?? "—"} <span className="text-xs font-normal text-stone-400">แห่ง</span>
+                {data?.locked_count ?? "—"} <span className="text-xs font-normal text-stone-400">แห่ง</span>
               </div>
               <div className="text-xs text-[#456ca6] font-medium mt-1">
-                บันทึกใน Supabase
+                ระบบหาให้อีก {data?.auto_count ?? 0} แห่ง
               </div>
             </div>
 
@@ -412,17 +396,32 @@ export function AdminUrlVerificationModal({
 
             <button
               type="button"
-              onClick={() => setActiveTab("verified")}
+              onClick={() => setActiveTab("auto")}
               className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 cursor-pointer ${
-                activeTab === "verified"
-                  ? "bg-white text-emerald-800 font-bold shadow-xs border border-emerald-200"
-                  : "text-stone-600 hover:text-emerald-800"
+                activeTab === "auto"
+                  ? "bg-white text-warm-charcoal font-bold shadow-xs border border-warm-accent"
+                  : "text-stone-600 hover:text-stone-900"
               }`}
             >
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-              <span>รับรองแล้ว</span>
-              <span className="px-1.5 py-0.5 rounded-full text-[11px] font-mono bg-emerald-100 text-emerald-800">
-                {data?.verified_count ?? 0}
+              <span>ระบบหาให้</span>
+              <span className="px-1.5 py-0.5 rounded-full text-[11px] font-mono bg-stone-200/70 text-stone-700">
+                {data?.auto_count ?? 0}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("locked")}
+              className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeTab === "locked"
+                  ? "bg-white text-[#456ca6] font-bold shadow-xs border border-[#456ca6]/30"
+                  : "text-stone-600 hover:text-[#456ca6]"
+              }`}
+            >
+              <Edit2 className="w-3.5 h-3.5 text-[#456ca6]" />
+              <span>แอดมินแก้ไข</span>
+              <span className="px-1.5 py-0.5 rounded-full text-[11px] font-mono bg-[#456ca6]/10 text-[#456ca6]">
+                {data?.locked_count ?? 0}
               </span>
             </button>
 
@@ -451,23 +450,6 @@ export function AdminUrlVerificationModal({
                 {data?.broken_count ?? 0}
               </span>
             </button>
-
-            {pendingCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setActiveTab("pending")}
-                className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 cursor-pointer ${
-                  activeTab === "pending"
-                    ? "bg-white text-amber-800 font-bold shadow-xs border border-amber-200"
-                    : "text-stone-600 hover:text-amber-800"
-                }`}
-              >
-                <span>รอรับรอง</span>
-                <span className="px-1.5 py-0.5 rounded-full text-[11px] font-mono bg-amber-100 text-amber-800">
-                  {pendingCount}
-                </span>
-              </button>
-            )}
 
             <button
               type="button"
@@ -511,14 +493,14 @@ export function AdminUrlVerificationModal({
             </div>
           )}
 
-          <div className="bg-white border border-warm-accent rounded-2xl overflow-hidden shadow-xs">
+          <div className="bg-white border border-warm-accent rounded-2xl overflow-x-auto shadow-xs">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-warm-cream border-b border-warm-accent text-stone-600 font-semibold">
                   <th className="py-3 px-4 min-w-[240px]">โรงเรียน</th>
                   <th className="py-3 px-3 w-28">จังหวัด</th>
                   <th className="py-3 px-4 min-w-[280px]">เว็บไซต์</th>
-                  <th className="py-3 px-3.5 w-32">การรับรอง</th>
+                  <th className="py-3 px-3.5 w-36">ที่มาของลิงก์</th>
                   <th className="py-3 px-4 w-28 text-center">จัดการ</th>
                 </tr>
               </thead>
@@ -557,7 +539,7 @@ export function AdminUrlVerificationModal({
                               <div className="font-bold text-warm-charcoal leading-snug">
                                 {item.school_name_th}
                               </div>
-                              <div className="text-xs text-stone-500 truncate max-w-sm">
+                              <div className="text-xs text-stone-500 truncate max-w-[280px]">
                                 {item.school_name_en || "—"}
                               </div>
                               <div className="pt-0.5">
@@ -630,7 +612,7 @@ export function AdminUrlVerificationModal({
                                 {item.is_broken ? (
                                   <span
                                     className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 font-mono"
-                                    title={`ข้อผิดพลาด: ${item.error_reason || "เปิดไม่ติด"} (ตรวจเมื่อ: ${item.last_checked_at_display || "ล่าสุด"})`}
+                                    title={`ข้อผิดพลาด: ${item.error_reason || "เปิดไม่ติด"}`}
                                   >
                                     <AlertTriangle className="w-3 h-3 text-rose-500 shrink-0" />
                                     <span>{item.error_reason || "ลิงก์เข้าถึงไม่ได้"}</span>
@@ -638,13 +620,18 @@ export function AdminUrlVerificationModal({
                                 ) : item.http_status ? (
                                   <span
                                     className="inline-flex items-center gap-1.5 text-[11px] font-mono text-emerald-700"
-                                    title={`สถานะ HTTP ${item.http_status} (ตรวจเมื่อ: ${item.last_checked_at_display || "ล่าสุด"})`}
+                                    title={`สถานะ HTTP ${item.http_status}`}
                                   >
                                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" />
                                     <span>200 OK</span>
                                   </span>
                                 ) : (
                                   <span className="text-[11px] text-stone-400">ยังไม่ได้ตรวจ</span>
+                                )}
+                                {item.last_checked_at_display && (
+                                  <span className="text-[11px] text-stone-400 whitespace-nowrap">
+                                    ตรวจล่าสุด {item.last_checked_at_display.split(" ")[0]}
+                                  </span>
                                 )}
                               </div>
                             </div>
@@ -655,30 +642,16 @@ export function AdminUrlVerificationModal({
                           )}
                         </td>
 
-                        {/* Verification Status */}
+                        {/* Where the link came from */}
                         <td className="py-3 px-3.5">
-                          {item.status === "verified" ? (
-                            <div>
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/80">
-                                <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                                <span>รับรองแล้ว</span>
-                              </span>
-                              {item.verified_at_display && (
-                                <div
-                                  className="text-[11px] text-stone-400 mt-0.5"
-                                  title={`รับรองโดย: ${item.verified_by || "Admin"}`}
-                                >
-                                  {item.verified_at_display.split(" ")[0]}
-                                </div>
-                              )}
-                            </div>
-                          ) : item.status === "opec" ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                              จาก สช.
+                          {item.is_locked ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#456ca6]/10 text-[#456ca6] border border-[#456ca6]/20 whitespace-nowrap">
+                              <Edit2 className="w-3 h-3" />
+                              <span>แอดมินแก้ไข</span>
                             </span>
-                          ) : item.status === "probed" ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-warm-card text-warm-charcoal border border-warm-accent">
-                              ค้นหาอัตโนมัติ
+                          ) : item.website ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-warm-card text-warm-charcoal border border-warm-accent">
+                              ระบบหาให้ ({sourceLabel(item.website_source)})
                             </span>
                           ) : (
                             <span className="text-stone-300">—</span>
@@ -702,23 +675,6 @@ export function AdminUrlVerificationModal({
                               >
                                 <ExternalLink className="w-3.5 h-3.5" />
                               </a>
-                            )}
-
-                            {!item.is_verified && item.website && (
-                              <button
-                                type="button"
-                                onClick={() => handleVerify(item)}
-                                disabled={isActing}
-                                className="px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-700 font-semibold text-[11px] flex items-center gap-1 transition-all cursor-pointer"
-                                title="ยืนยันว่าเป็นเว็บไซต์ทางการ"
-                              >
-                                {isActing ? (
-                                  <Loader2 className="w-3 h-3 animate-spin" />
-                                ) : (
-                                  <Check className="w-3 h-3" />
-                                )}
-                                <span>รับรอง</span>
-                              </button>
                             )}
 
                             {!isEditing && (

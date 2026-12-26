@@ -1,20 +1,18 @@
 """
 website_registry.py
-Module for managing the Verified Official Website Registry:
-- Dual-sync with reference/schoolAndURL.txt and Supabase Database (school_data.schools)
-- Auditable status: Verified Official, OPEC Profile, AI Probed, or Missing
-- Real-time live URL ping / verification
+The website registry (school_data.official_website_registry), one row per school:
+- the link an admin locked, which every later website run keeps (fetch_official_websites)
+- what came back the last time the link was opened
+The link the site shows is schools.official_website_url; a link needs no admin to go live.
 """
 
-import os
-import re
 import threading
 import time
 from typing import Dict, Any
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from data_manager import load_schools, save_schools
 from supabase_sync import get_current_dsn, psycopg, dict_row, db_connect, admin_edit
-from fetch_official_websites import reset_verified_registry, check_link
+from fetch_official_websites import ADMIN_SOURCES, reset_verified_registry, check_link
 
 health_lock = threading.Lock()
 health_state: Dict[str, Any] = {
@@ -28,95 +26,10 @@ health_state: Dict[str, Any] = {
     "last_run_at": None,
 }
 
-def find_reference_file() -> str:
-    """Locates reference/schoolAndURL.txt relative to repository root."""
-    d = os.path.dirname(os.path.abspath(__file__))
-    for _ in range(5):
-        for candidate in (os.path.join(d, "reference", "schoolAndURL.txt"),
-                          os.path.join(d, "schoolAndURL.txt")):
-            if os.path.exists(candidate):
-                return candidate
-        d = os.path.dirname(d)
-    return ""
-
-REFERENCE_FILE = find_reference_file()
-
-def read_school_and_url_txt() -> Dict[str, Dict[str, str]]:
-    """
-    Parses reference/schoolAndURL.txt into a dict:
-    code -> { 'index': int, 'name_en': str, 'name_th': str, 'url': str }
-    """
-    entries: Dict[str, Dict[str, str]] = {}
-    if not REFERENCE_FILE or not os.path.exists(REFERENCE_FILE):
-        return entries
-
-    with open(REFERENCE_FILE, "r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            m = re.search(r'\[(\d+)\s*-\s*(\d+)\]\s*(.*?)\s*\((.*?)\)\s*-\s*(https?://[^\s\)]+)?', line)
-            if m:
-                idx = m.group(1).strip()
-                code = m.group(2).strip()
-                name_en = m.group(3).strip()
-                name_th = m.group(4).strip()
-                url = (m.group(5) or "").strip().rstrip('/')
-                entries[code] = {
-                    "index": idx,
-                    "code": code,
-                    "name_en": name_en,
-                    "name_th": name_th,
-                    "url": url,
-                }
-            else:
-                # Fallback pattern without URL
-                m2 = re.search(r'\[(\d+)\s*-\s*(\d+)\]\s*(.*?)\s*\((.*?)\)', line)
-                if m2:
-                    idx = m2.group(1).strip()
-                    code = m2.group(2).strip()
-                    name_en = m2.group(3).strip()
-                    name_th = m2.group(4).strip()
-                    entries[code] = {
-                        "index": idx,
-                        "code": code,
-                        "name_en": name_en,
-                        "name_th": name_th,
-                        "url": "",
-                    }
-    return entries
-
-def write_school_and_url_txt(entries: Dict[str, Dict[str, str]]) -> bool:
-    """Persists entries back to reference/schoolAndURL.txt maintaining clean formatting."""
-    if not REFERENCE_FILE:
-        return False
-    try:
-        # Sort by integer index if possible
-        sorted_keys = sorted(entries.keys(), key=lambda k: int(entries[k].get("index", 9999)))
-        lines = []
-        for k in sorted_keys:
-            e = entries[k]
-            idx = e.get("index", "0")
-            code = e.get("code", k)
-            en = e.get("name_en", "")
-            th = e.get("name_th", "")
-            url = e.get("url", "").strip()
-            if url:
-                lines.append(f"[{idx} - {code}] {en} ({th}) - {url}")
-            else:
-                lines.append(f"[{idx} - {code}] {en} ({th}) - ")
-        with open(REFERENCE_FILE, "w", encoding="utf-8") as f:
-            f.write("\n".join(lines) + "\n")
-        return True
-    except Exception as e:
-        print("[Website Registry] Error writing schoolAndURL.txt:", e)
-        return False
-
 def get_full_registry_status() -> Dict[str, Any]:
     """
-    Returns full audit status of all schools' URLs from Supabase & reference list.
+    Every school's link: where it came from, whether an admin locked it, and its last link check.
     """
-    txt_entries = read_school_and_url_txt()
     schools = load_schools() or []
     
     # Also fetch from Supabase if connected
@@ -134,54 +47,36 @@ def get_full_registry_status() -> Dict[str, Any]:
                         db_schools_map[row["opec_school_code"]] = row
                     
                     # 2. Permanent Official Website Registry
-                    cur.execute("SELECT school_code, school_name_th, school_name_en, website_url, is_verified, source, verified_at, verified_by, http_status, last_checked_at, is_broken, error_reason FROM school_data.official_website_registry")
+                    cur.execute("SELECT school_code, school_name_th, school_name_en, website_url, is_verified, source, verified_by, http_status, last_checked_at, is_broken, error_reason FROM school_data.official_website_registry")
                     for row in cur.fetchall():
                         db_registry_map[row["school_code"]] = row
         except Exception as e:
             print("[Website Registry] Error reading Supabase:", e)
 
     items = []
-    verified_count = 0
-    opec_count = 0
-    probed_count = 0
-    missing_count = 0
+    locked_count = auto_count = missing_count = 0
 
     for s in schools:
         code = str(s.get("school_code") or s.get("opec_school_code") or "")
         db_s = db_schools_map.get(code, {})
         db_reg = db_registry_map.get(code, {})
-        txt_e = txt_entries.get(code, {})
 
         # Priority of URLs: what the site uses now (the website step's decision, health-checked on
-        # the same run), then the registry, the local JSON and the reference text
-        current_url = db_s.get("official_website_url") or db_reg.get("website_url") or s.get("website") or txt_e.get("url") or ""
-        source = db_s.get("website_source") or db_reg.get("source") or s.get("website_source") or ("Verified Official Registry" if txt_e.get("url") else "Not Checked")
-        
-        # Determine verified status from permanent registry first
-        is_verified = bool(db_reg.get("is_verified")) or "Verified" in source or (bool(txt_e.get("url")) and txt_e.get("url") == current_url)
-        if is_verified and current_url:
-            status = "verified"
-            verified_count += 1
-        elif "OPEC" in source:
-            status = "opec"
-            opec_count += 1
-        elif current_url:
-            status = "probed"
-            probed_count += 1
-        else:
-            status = "missing"
-            missing_count += 1
+        # the same run), then the registry and the local JSON
+        current_url = db_s.get("official_website_url") or db_reg.get("website_url") or s.get("website") or ""
+        source = db_s.get("website_source") or db_reg.get("source") or s.get("website_source") or "Not Checked"
 
-        v_at = db_reg.get("verified_at")
-        v_at_str = ""
-        v_at_display = ""
-        if v_at:
-            try:
-                v_at_str = v_at.isoformat()
-                v_at_display = v_at.strftime("%d/%m/%Y %H:%M:%S")
-            except Exception:
-                v_at_str = str(v_at)
-                v_at_display = str(v_at)
+        # Locked: the links _read_registry() keeps as admin_links. The first import's rows are is_verified too,
+        # by 'Initial Seed', but no admin chose those and a run may replace them.
+        is_locked = source in ADMIN_SOURCES or bool(
+            db_reg.get("is_verified") and db_reg.get("verified_by") == "Admin"
+            and (db_reg.get("website_url") or "").rstrip("/") == current_url.rstrip("/"))
+        if not current_url:
+            missing_count += 1
+        elif is_locked:
+            locked_count += 1
+        else:
+            auto_count += 1
 
         # Health Check data
         is_broken = bool(db_reg.get("is_broken"))
@@ -200,17 +95,12 @@ def get_full_registry_status() -> Dict[str, Any]:
 
         items.append({
             "school_code": code,
-            "school_name_th": s.get("school_name_th") or db_s.get("name_th") or db_reg.get("school_name_th") or txt_e.get("name_th") or "",
-            "school_name_en": s.get("school_name_en") or db_s.get("name_en") or db_reg.get("school_name_en") or txt_e.get("name_en") or "",
+            "school_name_th": s.get("school_name_th") or db_s.get("name_th") or db_reg.get("school_name_th") or "",
+            "school_name_en": s.get("school_name_en") or db_s.get("name_en") or db_reg.get("school_name_en") or "",
             "province": s.get("province") or db_s.get("province") or "",
             "website": current_url,
             "website_source": source,
-            "is_verified": is_verified,
-            "status": status,
-            "ref_url": txt_e.get("url", ""),
-            "verified_at": v_at_str,
-            "verified_at_display": v_at_display,
-            "verified_by": db_reg.get("verified_by") or ("Admin" if is_verified else ""),
+            "is_locked": is_locked,
             "http_status": http_status,
             "is_broken": is_broken,
             "error_reason": error_reason,
@@ -224,10 +114,9 @@ def get_full_registry_status() -> Dict[str, Any]:
 
     return {
         "total": len(items),
-        "with_website": verified_count + opec_count + probed_count,
-        "verified_count": verified_count,
-        "opec_count": opec_count,
-        "probed_count": probed_count,
+        "with_website": locked_count + auto_count,
+        "locked_count": locked_count,
+        "auto_count": auto_count,
         "missing_count": missing_count,
         "broken_count": broken_count,
         "healthy_count": healthy_count,
@@ -255,28 +144,16 @@ _REGISTRY_UPSERT = """
 
 
 def _keep_local_copies(school_code: str, website: str, source: str) -> None:
-    """The local dataset and reference/schoolAndURL.txt follow the link the database now holds, and the
-    website step drops its cached registry so its next run does not put the old URL back."""
+    """The local dataset follows the link the database now holds, and the website step drops its cached
+    registry so its next run does not put the old URL back."""
     schools = load_schools()
-    name_th = name_en = ""
     for s in schools:
         if s.get("school_code") == school_code:
             s["website"] = website
             s["website_source"] = source
             s["last_updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
-            name_th = s.get("school_name_th", "")
-            name_en = s.get("school_name_en", "")
             save_schools(schools)
             break
-
-    txt_entries = read_school_and_url_txt()
-    if school_code in txt_entries:
-        txt_entries[school_code]["url"] = website
-        if name_en:
-            txt_entries[school_code]["name_en"] = name_en
-        if name_th:
-            txt_entries[school_code]["name_th"] = name_th
-        write_school_and_url_txt(txt_entries)
     reset_verified_registry()
 
 

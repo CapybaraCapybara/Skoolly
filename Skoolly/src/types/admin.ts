@@ -93,11 +93,8 @@ export interface WebsiteRegistryItem {
   province?: string;
   website: string;
   website_source: string;
-  is_verified: boolean;
-  status: "verified" | "opec" | "probed" | "missing";
-  verified_at?: string;
-  verified_at_display?: string;
-  verified_by?: string;
+  /** An admin set this link (or set that there is none), so the website step never replaces it */
+  is_locked: boolean;
   http_status?: number | null;
   is_broken?: boolean;
   error_reason?: string;
@@ -110,9 +107,8 @@ export interface WebsiteRegistryItem {
 export interface WebsiteRegistryResponse {
   total: number;
   with_website: number;
-  verified_count: number;
-  opec_count: number;
-  probed_count: number;
+  locked_count: number;
+  auto_count: number;
   missing_count: number;
   broken_count?: number;
   healthy_count?: number;
