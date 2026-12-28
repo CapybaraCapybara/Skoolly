@@ -84,15 +84,6 @@ def get_full_registry_status() -> Dict[str, Any]:
         http_status = db_reg.get("http_status")
         error_reason = db_reg.get("error_reason") or ""
         last_chk = db_reg.get("last_checked_at")
-        last_chk_str = ""
-        last_chk_display = ""
-        if last_chk:
-            try:
-                last_chk_str = last_chk.isoformat()
-                last_chk_display = last_chk.strftime("%d/%m/%Y %H:%M:%S")
-            except Exception:
-                last_chk_str = str(last_chk)
-                last_chk_display = str(last_chk)
 
         items.append({
             "school_code": code,
@@ -105,8 +96,7 @@ def get_full_registry_status() -> Dict[str, Any]:
             "http_status": http_status,
             "is_broken": is_broken,
             "error_reason": error_reason,
-            "last_checked_at": last_chk_str,
-            "last_checked_at_display": last_chk_display,
+            "last_checked_at": last_chk.isoformat() if last_chk else "",   # UTC; the page shows it in Bangkok time
             "version_id": db_s.get("version_id"),   # the published version the page shows; sent back on save
         })
 
@@ -195,7 +185,6 @@ def verify_or_update_school_url(school_code: str, website: str, is_verified: boo
         "website_source": source,
         "is_verified": is_verified,
         "verified_at": verified_at.isoformat() if verified_at else "",
-        "verified_at_display": verified_at.strftime("%d/%m/%Y %H:%M:%S") if verified_at else "",
         "verified_by": "Admin",
         "version_id": version_id,
     }

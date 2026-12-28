@@ -99,7 +99,6 @@ export interface WebsiteRegistryItem {
   is_broken?: boolean;
   error_reason?: string;
   last_checked_at?: string;
-  last_checked_at_display?: string;
   /** The school's published version when the list was loaded (see OpecSchoolRecord) */
   version_id?: string | null;
 }

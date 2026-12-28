@@ -22,6 +22,7 @@ import {
   triggerWebsiteHealthCheck,
   getWebsiteHealthCheckStatus,
 } from "@/api/adminApi";
+import { formatBackendTime } from "@/lib/format";
 
 interface AdminUrlVerificationModalProps {
   isOpen: boolean;
@@ -628,9 +629,9 @@ export function AdminUrlVerificationModal({
                                 ) : (
                                   <span className="text-[11px] text-stone-400">ยังไม่ได้ตรวจ</span>
                                 )}
-                                {item.last_checked_at_display && (
+                                {item.last_checked_at && (
                                   <span className="text-[11px] text-stone-400 whitespace-nowrap">
-                                    ตรวจล่าสุด {item.last_checked_at_display.split(" ")[0]}
+                                    ตรวจล่าสุด {formatBackendTime(item.last_checked_at)}
                                   </span>
                                 )}
                               </div>

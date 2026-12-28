@@ -3,7 +3,7 @@ import { baht } from "@/lib/format";
  * lib/calculatorUtils.ts
  * ─────────────────────────────────────────────────────────────────────────────
  * Deterministic calculation engine for international school costs in Thailand.
- * Real fee rates and grade tiers are ingested directly from results.json.
+ * Fees come from each school's published version in the database (api/feesApi.ts).
  * 
  * 100% Mathematical & formula-based — Zero AI dependencies.
  */
@@ -205,7 +205,7 @@ export function isSiblingOrAlumniEntry(cost: ScrapedHiddenCost): boolean {
 }
 
 /**
- * Get dynamic optional add-on items that actually exist for this school in results.json
+ * The school's own optional fees, without the ones already on the admission cards
  */
 export function getSchoolAvailableAddons(school?: ScrapedSchoolData): (ScrapedHiddenCost & { index: number })[] {
   if (!school?.hidden_costs) return [];

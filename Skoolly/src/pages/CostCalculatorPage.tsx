@@ -419,7 +419,7 @@ export function CostCalculatorPage({
               ) : null}
             </div>
 
-            {/* 2. Educational Journey (Option 3: Interactive Timeline Only) */}
+            {/* 2. Grades the child will study */}
             <div className="p-6 rounded-3xl border border-warm-accent bg-warm-cream shadow-xs">
               <div className="flex items-start gap-2 mb-5">
                 <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-warm-card text-warm-bronze border border-warm-accent">
@@ -603,7 +603,7 @@ export function CostCalculatorPage({
                         )}
                       </div>
                     </div>
-                    {/* The school's own refund terms ("refundable" / "non-refundable" + notes) */}
+                    {/* Read from the school's own words (depositRefund) */}
                     {item.refund === "yes" && (
                       <span className="mt-2 block text-[11px] font-semibold text-teal-700">ได้คืนภายหลัง · ไม่รวมในยอดรวม</span>
                     )}

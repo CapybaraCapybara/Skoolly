@@ -28,18 +28,6 @@ def _display_name(name_en: str | None, name_th: str | None) -> str:
     return name or (name_th or "").strip()
 
 
-def _extra_fee_notes(row: dict[str, Any]) -> str:
-    # frequency goes out as its own field; the notes already say it in the school's words
-    parts = []
-    if row.get("refundable") is True:
-        parts.append("refundable")
-    elif row.get("refundable") is False:
-        parts.append("non-refundable")
-    if row.get("notes"):
-        parts.append(str(row["notes"]))
-    return ", ".join(parts)
-
-
 def fetch_published_fees(dsn: str | None = None) -> list[dict[str, Any]]:
     """Tuition and extra fees from each school's currently published version."""
     schools: dict[str, dict[str, Any]] = {}
@@ -88,8 +76,7 @@ def fetch_published_fees(dsn: str | None = None) -> list[dict[str, Any]]:
 
             if schools:
                 cur.execute("""
-                    SELECT s.school_id::text AS school_id, e.name, e.amount_thb, e.frequency,
-                           e.refundable, e.notes
+                    SELECT s.school_id::text AS school_id, e.name, e.amount_thb, e.frequency, e.notes
                     FROM school_data.version_extra_fees e
                     JOIN school_data.schools s ON s.current_published_version_id = e.version_id
                     WHERE s.school_id::text = ANY(%s) AND e.amount_thb IS NOT NULL
@@ -99,7 +86,7 @@ def fetch_published_fees(dsn: str | None = None) -> list[dict[str, Any]]:
                         "name": row["name"],
                         "amount_thb": _num(row["amount_thb"]),
                         "frequency": row["frequency"],
-                        "notes": _extra_fee_notes(row),
+                        "notes": row["notes"] or "",
                     })
 
     result = list(schools.values())
