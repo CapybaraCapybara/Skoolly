@@ -38,6 +38,8 @@ export interface ScrapedHiddenCost {
 
 export interface ScrapedSchoolData {
   school_name: string;
+  /** Searched too: school_name is the English one whenever there is one */
+  school_name_th?: string | null;
   /** OPEC school code, used to open the calculator on a school chosen elsewhere */
   school_code?: string | null;
   homepage_url?: string;
@@ -219,13 +221,27 @@ const FREQUENCY_MULTIPLIER: Partial<Record<FeeFrequency, number>> = {
   once: 0,
   per_year: 1,
   per_semester: 2,
-  per_term: 3,
+  per_term: 3,   // when the school's prices don't show how many terms it has (termsPerYear)
   per_month: 12,
 };
 
+/** Terms in this school's year, from its own yearly and per-term prices. The highest one: some grades pay for fewer
+ * terms (Garden's Year 11 leaves early). Undefined when no grade has both prices or they don't fit 2-4 terms. */
+function termsPerYear(school: ScrapedSchoolData): number | undefined {
+  const counts = school.tuition_by_grade
+    .map((g) => (g.semester_thb ? Math.round(g.annual_thb / g.semester_thb) : 0))
+    .filter((n) => n >= 2 && n <= 4);
+  return counts.length ? Math.max(...counts) : undefined;
+}
+
 /** Times a year the school says the fee is charged, or undefined when it doesn't say. The wording was already
  * read when the draft was saved (guess_fee_frequency in supabase_sync.py), so an unknown here stays unknown. */
-function statedMultiplier(cost: ScrapedHiddenCost): number | undefined {
+function statedMultiplier(cost: ScrapedHiddenCost, school: ScrapedSchoolData): number | undefined {
+  if (cost.frequency === "per_term") {
+    // a 10-week term is half a semester, whatever period the tuition price is for (Dragon)
+    if (/\b10[\s-]weeks?\b/i.test(cost.notes ?? "")) return 4;
+    return termsPerYear(school) ?? FREQUENCY_MULTIPLIER.per_term;
+  }
   return cost.frequency ? FREQUENCY_MULTIPLIER[cost.frequency] : undefined;
 }
 
@@ -236,8 +252,8 @@ const ONE_OFF_RE = /application|placement|joining|reservation|wait-?list|assessm
  * Times a year an add-on is charged, 0 = once. When the school gives no pay cycle: once for a fee paid only in some
  * cases, an admission-type fee or one that is paid back; otherwise every year. addonCycleNote says so to the parent.
  */
-export function getAddonAnnualMultiplier(cost: ScrapedHiddenCost): number {
-  const stated = statedMultiplier(cost);
+export function getAddonAnnualMultiplier(cost: ScrapedHiddenCost, school: ScrapedSchoolData): number {
+  const stated = statedMultiplier(cost, school);
   if (stated !== undefined) return stated;
   const once =
     cost.frequency === "conditional" ||
@@ -248,9 +264,9 @@ export function getAddonAnnualMultiplier(cost: ScrapedHiddenCost): number {
 }
 
 /** How a fee with no stated pay cycle is counted, for the parent to check; null when the school states it */
-export function addonCycleNote(cost: ScrapedHiddenCost): string | null {
-  if (statedMultiplier(cost) !== undefined) return null;
-  return getAddonAnnualMultiplier(cost) === 0 ? "ไม่ระบุรอบจ่าย นับครั้งเดียว" : "ไม่ระบุรอบจ่าย นับเป็นรายปี";
+export function addonCycleNote(cost: ScrapedHiddenCost, school: ScrapedSchoolData): string | null {
+  if (statedMultiplier(cost, school) !== undefined) return null;
+  return getAddonAnnualMultiplier(cost, school) === 0 ? "ไม่ระบุรอบจ่าย นับครั้งเดียว" : "ไม่ระบุรอบจ่าย นับเป็นรายปี";
 }
 
 /**
@@ -299,7 +315,8 @@ export function calculateSchoolCosts(school: ScrapedSchoolData, state: Calculato
 
   availableAddons.forEach((addon) => {
     if (state.selectedAddonIndexes.includes(addon.index)) {
-      const multiplier = getAddonAnnualMultiplier(addon);
+      const multiplier = getAddonAnnualMultiplier(addon, school);
+      const cycleNote = addonCycleNote(addon, school);
       if (multiplier === 0) {
         // One-time add-on (e.g. Learning Resources one-time)
         oneTimeAddonsTotal += addon.amount_thb;
@@ -309,7 +326,7 @@ export function calculateSchoolCosts(school: ScrapedSchoolData, state: Calculato
           unitAmountTHB: addon.amount_thb,
           totalAmountTHB: addon.amount_thb,
           isOneTime: true,
-          notes: [addon.notes, addonCycleNote(addon)].filter(Boolean).join(" · ") || "จ่ายครั้งเดียว",
+          notes: [addon.notes, cycleNote].filter(Boolean).join(" · ") || "จ่ายครั้งเดียว",
         });
       } else {
         const annualCost = addon.amount_thb * multiplier;
@@ -320,7 +337,7 @@ export function calculateSchoolCosts(school: ScrapedSchoolData, state: Calculato
           unitAmountTHB: annualCost,
           totalAmountTHB: annualCost * duration,
           isOneTime: false,
-          notes: [addon.notes, addonCycleNote(addon)].filter(Boolean).join(" · ") || (multiplier > 1 ? `${multiplier} ครั้งต่อปี` : "ต่อปี"),
+          notes: [addon.notes, cycleNote].filter(Boolean).join(" · ") || (multiplier > 1 ? `${multiplier} ครั้งต่อปี` : "ต่อปี"),
         });
       }
     }

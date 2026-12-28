@@ -2,7 +2,7 @@ import type { ApprovalPart } from "@/api/adminApi";
 import type { PendingVersionRecord, VersionExtraFeeItem, VersionFeeItem, VersionSafetyData } from "@/types/admin";
 import { keyed } from "@/components/admin/VersionCompare";
 import { baht } from "@/lib/format";
-import { FREQUENCY_LABELS } from "@/lib/labels";
+import { FREQUENCY_LABELS, PARENT_INFO_GROUPS, parentInfoRows, type ParentInfo, type ParentInfoGroup } from "@/lib/labels";
 
 export const SAFETY_KEYS: (keyof VersionSafetyData)[] = [
   "security_guards",
@@ -75,10 +75,16 @@ export const frequencyLabel = (f: string) => FREQUENCY_LABELS[f] ?? (f === "unkn
 
 /** The draft's extra fees next to the live ones: the draft's order, then the ones only the live version has */
 export function extraRows(v: PendingVersionRecord): ExtraRow[] {
-  const before = new Map((v.previous_extra_fees ?? []).map((e) => [key(e.name), e]));
   const after = v.extra_fees ?? [];
-  const rows: ExtraRow[] = after.map((e) => {
-    const b = before.get(key(e.name));
+  // Names repeat (one row per grade), so each live row is used once: the row with the same price first, then by name
+  const left = [...(v.previous_extra_fees ?? [])];
+  const take = (match: (b: VersionExtraFeeItem) => boolean) => {
+    const i = left.findIndex(match);
+    return i < 0 ? undefined : left.splice(i, 1)[0];
+  };
+  const unchanged = after.map((e) => take((b) => key(b.name) === key(e.name) && extraValue(b) === extraValue(e)));
+  const rows: ExtraRow[] = after.map((e, i) => {
+    const b = unchanged[i] ?? take((x) => key(x.name) === key(e.name));
     const change: RowChange = !b
       ? "new"
       : extraValue(b) === extraValue(e)
@@ -88,11 +94,7 @@ export function extraRows(v: PendingVersionRecord): ExtraRow[] {
           : "changed";
     return { name: e.name, before: b, after: e, change };
   });
-  const inDraft = new Set(after.map((e) => key(e.name)));
-  for (const b of v.previous_extra_fees ?? []) {
-    if (!inDraft.has(key(b.name))) rows.push({ name: b.name, before: b, change: "gone" });
-  }
-  return rows;
+  return [...rows, ...left.map((b) => ({ name: b.name, before: b, change: "gone" as const }))];
 }
 
 /** Facilities the draft adds, and the live ones it drops */
@@ -104,6 +106,19 @@ export function facilityDiff(v: PendingVersionRecord) {
     added: after.filter((f) => !before.has(key(f))),
     kept: after.filter((f) => before.has(key(f))),
     removed: (v.previous_facilities ?? []).filter((f) => !inDraft.has(key(f))),
+  };
+}
+
+/** What the draft says to parents (school hours, languages, admission...) next to the live version, by field label */
+function parentInfoDiff(v: PendingVersionRecord) {
+  const texts = (info?: ParentInfo | null) =>
+    new Map((Object.keys(PARENT_INFO_GROUPS) as ParentInfoGroup[]).flatMap((g) => parentInfoRows(info, g).map((r) => [r.label, r.text] as const)));
+  const before = texts(v.previous_parent_info);
+  const after = texts(v.data_snapshot?.parent_info);
+  return {
+    added: [...after.keys()].filter((k) => !before.has(k)),
+    changed: [...after].filter(([k, t]) => before.has(k) && before.get(k) !== t).map(([k]) => k),
+    gone: [...before.keys()].filter((k) => !after.has(k)),
   };
 }
 
@@ -244,6 +259,7 @@ export function draftChanges(v: PendingVersionRecord): { lines: DraftChange[]; a
   const added = v.added_curriculums ?? [];
   const fac = facilityDiff(v);
   const programs = v.scraped_signature_programs?.length ?? 0;
+  const parent = parentInfoDiff(v);
   const info = line(
     "info",
     [
@@ -252,6 +268,9 @@ export function draftChanges(v: PendingVersionRecord): { lines: DraftChange[]; a
       ["new", fac.added.length ? `สิ่งอำนวยความสะดวกใหม่ ${fac.added.length} รายการ` : ""],
       ["loss", fac.removed.length ? `สิ่งอำนวยความสะดวกหาย ${fac.removed.length} รายการ` : ""],
       ["new", programs ? `โปรแกรมเด่น ${programs} รายการ` : ""],
+      ["new", parent.added.length ? `เพิ่มข้อมูล ${parent.added.join(", ")}` : ""],
+      ["new", parent.changed.length ? `เปลี่ยนข้อมูล ${parent.changed.join(", ")}` : ""],
+      ["loss", parent.gone.length ? `ข้อมูลหาย ${parent.gone.join(", ")}` : ""],
     ],
     "ไม่เปลี่ยน"
   );

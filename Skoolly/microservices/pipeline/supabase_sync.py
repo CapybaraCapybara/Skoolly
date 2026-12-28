@@ -1381,7 +1381,7 @@ def _version_extra_fees(cur, version_ids: list) -> dict[str, list[dict[str, Any]
         SELECT version_id, extra_fee_id, name, amount_thb, frequency, notes
         FROM school_data.version_extra_fees
         WHERE version_id = ANY(%s::uuid[])
-        ORDER BY name ASC
+        ORDER BY name, amount_thb, frequency, notes   -- names repeat; the version compare pairs them in order
     """, ([str(v) for v in version_ids],))
     out: dict[str, list[dict[str, Any]]] = {}
     for ef in cur.fetchall():
@@ -1518,6 +1518,7 @@ def fetch_pending_versions(opec_curriculums: dict[str, Any] | None = None,
                     if prev_ver["created_at"]:
                         p_snap = _snapshot(prev_ver.get("data_snapshot"))
                         v["previous_facilities"] = p_snap.get("facilities") or []
+                        v["previous_parent_info"] = p_snap.get("parent_info")
                         v["previous_general_info"] = p_snap.get("general_info") or {}
                         p_date = prev_ver.get("submitted_at") or prev_ver.get("created_at")
                         v["previous_submitted_at"] = p_date.isoformat() if hasattr(p_date, "isoformat") else (str(p_date) if p_date else None)

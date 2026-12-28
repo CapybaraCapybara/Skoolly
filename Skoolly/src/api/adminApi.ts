@@ -67,19 +67,19 @@ async function throwIfBusy(res: Response): Promise<void> {
   throw new Error(body.detail || "มีงานอื่นกำลังทำงานอยู่");
 }
 
-/** Returns the school's new published version id, or null when the save failed */
+/** Returns the school's new published version id and the link as saved, or null when the save failed */
 export async function updateSchoolWebsite(
   schoolCode: string,
   website: string,
   expectedVersionId?: string | null
-): Promise<string | null> {
+): Promise<{ version_id: string; website: string } | null> {
   const res = await fetch(`${API_BASE}/api/school/${schoolCode}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ website, website_source: "Manual Edit", expected_version_id: expectedVersionId }),
   });
   await throwIfBusy(res);
-  return res.ok ? (await res.json()).version_id ?? null : null;
+  return res.ok ? await res.json() : null;
 }
 
 /** Every version of one school, highest number first, and the one published now */

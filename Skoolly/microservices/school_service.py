@@ -715,7 +715,7 @@ def update_school(school_code: str, payload: UpdateSchoolPayload):
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     set_current_schools(load_schools())
-    return {"status": "updated", "version_id": saved["version_id"]}
+    return {"status": "updated", "version_id": saved["version_id"], "website": saved["website"]}
 
 def _find_school(schools, school_code):
     for s in schools:

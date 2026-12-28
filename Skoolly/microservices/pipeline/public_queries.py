@@ -64,6 +64,7 @@ def fetch_published_fees(dsn: str | None = None) -> list[dict[str, Any]]:
                     "school_id": row["school_id"],
                     "school_code": row["opec_school_code"],
                     "school_name": _display_name(row["name_en"], row["name_th"]),
+                    "school_name_th": row["name_th"],   # the calculator's search finds either name
                     "homepage_url": row["official_website_url"] or "",
                     "page_scraped": row["scraped_page_url"] or "",
                     "curriculum": ", ".join(CURRICULUM_LABELS.get(c, c) for c in row["curriculums"] or []),
@@ -201,8 +202,7 @@ def fetch_school_sources(opec_code: str, dsn: str | None = None) -> dict[str, An
 
 
 def _parent_info(raw: Any) -> dict[str, Any] | None:
-    """The scraped parent_info fields that say something: text, or lists of names. A class size with no number
-    ("classes are kept small") is dropped: it tells a parent nothing they can compare."""
+    """The scraped parent_info fields that say something: text, or lists of names."""
     if not isinstance(raw, dict):
         return None
     out: dict[str, Any] = {}
@@ -211,6 +211,4 @@ def _parent_info(raw: Any) -> dict[str, Any] | None:
             out[key] = value.strip()
         elif isinstance(value, list) and (items := [v.strip() for v in value if isinstance(v, str) and v.strip()]):
             out[key] = items
-    if not any(ch.isdigit() for ch in str(out.get("class_size") or "")):
-        out.pop("class_size", None)
     return out or None

@@ -83,6 +83,7 @@ export default function App() {
       if (link) {
         setCompareIds(link.ids);
         setCompareGrade(link.grade);
+        setMissingCompare(0);   // the count belongs to the last link; the check below sets it again for this one
       }
     };
     window.addEventListener("hashchange", onHashChange);

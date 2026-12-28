@@ -39,10 +39,13 @@ export const PARENT_INFO_GROUPS: Record<ParentInfoGroup, { title: string; fields
   fees: { title: "ส่วนลดและทุนการศึกษา", fields: [["discounts_scholarships", "ส่วนลดและทุนการศึกษา"]] },
 };
 
-/** One group's fields that say something, as display text */
+/** One group's fields that say something, as display text. A class size with no number ("classes are kept small")
+ * is left out: it tells a parent nothing they can compare. */
 export function parentInfoRows(info: ParentInfo | null | undefined, group: ParentInfoGroup) {
   const text = (v: ParentInfo[string]) => (Array.isArray(v) ? v.filter(Boolean).join(" · ") : (v ?? "").trim());
-  return PARENT_INFO_GROUPS[group].fields.map(([key, label]) => ({ label, text: text(info?.[key]) })).filter((r) => r.text);
+  return PARENT_INFO_GROUPS[group].fields
+    .map(([key, label]) => ({ label, text: text(info?.[key]), key }))
+    .filter((r) => r.text && (r.key !== "class_size" || /\d/.test(r.text)));
 }
 
 /** school_data.fee_frequency; "unknown" has no label */

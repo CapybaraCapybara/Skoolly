@@ -6,6 +6,7 @@ The website registry (school_data.official_website_registry), one row per school
 The link the site shows is schools.official_website_url; a link needs no admin to go live.
 """
 
+import re
 import threading
 import time
 from typing import Dict, Any
@@ -164,6 +165,8 @@ def verify_or_update_school_url(school_code: str, website: str, is_verified: boo
     local copies follow."""
     school_code = str(school_code).strip()
     website = (website or "").strip().rstrip('/')
+    if website and not re.match(r"https?://", website, re.IGNORECASE):
+        website = "https://" + website   # without it, a link on the page opens inside our own site
     source = "Verified Official Registry" if is_verified else "Manual Edit"
 
     with admin_edit(school_code, "edit_website", expected_version_id) as (cur, school):

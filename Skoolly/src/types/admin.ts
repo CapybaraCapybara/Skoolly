@@ -190,6 +190,7 @@ export interface PendingVersionRecord {
   /** The live version's extra fees and facilities, to compare the draft with */
   previous_extra_fees?: VersionExtraFeeItem[];
   previous_facilities?: string[];
+  previous_parent_info?: Record<string, string | string[] | null> | null;
   /** Curriculum labels approving adds or drops; previous/scraped_curriculums are the labels now and after */
   added_curriculums?: string[];
   removed_curriculums?: string[];

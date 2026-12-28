@@ -139,11 +139,12 @@ export function CostCalculatorPage({
 
   // Filtered schools for search dropdown (no fee shown)
   const filteredSchools = useMemo(() => {
-    if (!searchQuery.trim()) return schoolsData;
-    const q = searchQuery.toLowerCase();
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return schoolsData;
     return schoolsData.filter(
       (s) =>
         s.school_name.toLowerCase().includes(q) ||
+        s.school_name_th?.toLowerCase().includes(q) ||
         (s.curriculum && s.curriculum.toLowerCase().includes(q))
     );
   }, [schoolsData, searchQuery]);
@@ -337,6 +338,9 @@ export function CostCalculatorPage({
                           >
                             <span className="text-sm font-semibold text-warm-charcoal">
                               {sch.school_name}
+                              {sch.school_name_th && sch.school_name_th !== sch.school_name && (
+                                <span className="block text-xs font-normal text-warm-charcoal/60">{sch.school_name_th}</span>
+                              )}
                             </span>
                             <div className="flex items-center gap-2 shrink-0">
                               <Badge variant="outline" className="text-[11px] px-2 py-0.5 border-warm-accent bg-warm-cream text-warm-charcoal">
@@ -637,8 +641,8 @@ export function CostCalculatorPage({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {availableAddons.map((addon) => {
                     const isChecked = calcState.selectedAddonIndexes.includes(addon.index);
-                    const multiplier = getAddonAnnualMultiplier(addon);
-                    const cycleNote = addonCycleNote(addon);
+                    const multiplier = getAddonAnnualMultiplier(addon, currentSchool!);
+                    const cycleNote = addonCycleNote(addon, currentSchool!);
                     const annualizedCost = multiplier === 0 ? addon.amount_thb : addon.amount_thb * multiplier;
 
                     return (

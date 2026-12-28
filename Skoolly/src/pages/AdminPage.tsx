@@ -398,17 +398,17 @@ export function AdminPage({
   const handleSaveWebsite = async (schoolCode: string, newWebsite: string): Promise<boolean> => {
     try {
       const shown = [...schools, ...closedSchools].find((s) => s.school_code === schoolCode);
-      const versionId = await updateSchoolWebsite(schoolCode, newWebsite, shown?.current_published_version_id);
-      if (versionId) {
+      const saved = await updateSchoolWebsite(schoolCode, newWebsite, shown?.current_published_version_id);
+      if (saved) {
         const withSaved = (prev: OpecSchoolRecord[]) =>
           prev.map((s) =>
             s.school_code === schoolCode
               ? {
                   ...s,
-                  website: newWebsite,
+                  website: saved.website,
                   website_source: "Manual Edit",
                   last_updated: new Date().toISOString(),
-                  current_published_version_id: versionId,
+                  current_published_version_id: saved.version_id,
                 }
               : s
           );
